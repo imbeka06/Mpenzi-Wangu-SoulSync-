@@ -67,7 +67,7 @@ export default function SweetNotesScreen({
     const notesRef = collection(db, 'couples', coupleId, 'sweetNotes');
     const q = query(notesRef, orderBy('createdAt', 'desc'));
 
-    const unsubscribe = onSnapshot(notesRef, (snapshot) => {
+    const unsubscribe = onSnapshot(q, (snapshot) => {
       const fetchedNotes = snapshot.docs.map((docSnap) => ({
         id: docSnap.id,
         ...docSnap.data(),

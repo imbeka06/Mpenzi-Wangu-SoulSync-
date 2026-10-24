@@ -1,6 +1,6 @@
 import { initializeApp, getApps } from 'firebase/app';
-import { initializeAuth } from 'firebase/auth';
-import * as FirebaseAuth from 'firebase/auth';
+import { initializeAuth } from '@firebase/auth';
+import * as FirebaseAuth from '@firebase/auth';
 import { getFirestore } from 'firebase/firestore';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -16,7 +16,8 @@ const firebaseConfig = {
 
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
 
-// Bypass TS declaration limitation for React Native persistence
+// getReactNativePersistence ships in the React Native build of @firebase/auth
+// but is absent from its public type declarations, hence the cast.
 const getReactNativePersistence = (FirebaseAuth as any).getReactNativePersistence;
 
 export const auth = initializeAuth(app, {

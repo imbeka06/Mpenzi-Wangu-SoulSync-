@@ -22,17 +22,7 @@ import {
 import { doc, onSnapshot, setDoc, deleteDoc, getDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useTheme } from '../context/ThemeContext';
-
-// Helper function to safely load Expo Audio native module without crashing Expo Go
-const getExpoAudio = () => {
-  try {
-    const { Audio } = require('expo-av');
-    return Audio;
-  } catch (e) {
-    console.log('ExponentAV native module unavailable in current Expo Go build');
-    return null;
-  }
-};
+import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
 
 interface CallOverlayProps {
   coupleId: string;
@@ -56,7 +46,7 @@ export default function CallOverlay({
   const [isMuted, setIsMuted] = useState(false);
   const [isVideoOff, setIsVideoOff] = useState(callType === 'Voice');
   const [isMinimized, setIsMinimized] = useState(false);
-  const [sound, setSound] = useState<any>(null);
+  const [sound, setSound] = useState<AudioPlayer | null>(null);
   const [callStatus, setCallStatus] = useState<string>(
     isIncoming ? 'Incoming Call...' : 'Ringing Mpenzi...'
   );
@@ -94,25 +84,21 @@ export default function CallOverlay({
 
   // Safe Ringtone Playback
   useEffect(() => {
-    let ringtoneSound: any = null;
+    let ringtoneSound: AudioPlayer | null = null;
 
     async function playRingtone() {
       if (isOpen && callStatus.includes('Ringing')) {
-        const Audio = getExpoAudio();
-        if (!Audio) return;
-
         try {
-          await Audio.setAudioModeAsync({
-            playsInSilentModeIOS: true,
-            staysActiveInBackground: true,
+          await setAudioModeAsync({
+            playsInSilentMode: true,
+            shouldPlayInBackground: true,
           });
 
-          const { sound: newSound } = await Audio.Sound.createAsync(
-            {
-              uri: 'https://assets.mixkit.co/active_storage/sfx/1359/1359-preview.mp3',
-            },
-            { shouldPlay: true, isLooping: true }
-          );
+          const newSound = createAudioPlayer({
+            uri: 'https://assets.mixkit.co/active_storage/sfx/1359/1359-preview.mp3',
+          });
+          newSound.loop = true;
+          newSound.play();
 
           ringtoneSound = newSound;
           setSound(newSound);
@@ -126,7 +112,9 @@ export default function CallOverlay({
 
     return () => {
       if (ringtoneSound) {
-        ringtoneSound.unloadAsync?.().catch(() => {});
+        try {
+          ringtoneSound.remove();
+        } catch {}
       }
     };
   }, [isOpen, callStatus]);
@@ -155,8 +143,8 @@ export default function CallOverlay({
   const stopRingtone = async () => {
     if (sound) {
       try {
-        await sound.stopAsync();
-        await sound.unloadAsync();
+        sound.pause();
+        sound.remove();
         setSound(null);
       } catch (e) {
         console.log('Error stopping sound:', e);
