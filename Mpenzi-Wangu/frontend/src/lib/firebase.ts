@@ -1,6 +1,5 @@
-import { initializeApp, getApps } from 'firebase/app';
-import { initializeAuth } from '@firebase/auth';
-import * as FirebaseAuth from '@firebase/auth';
+import { initializeApp, getApps, getApp } from 'firebase/app';
+import { initializeAuth, getAuth, getReactNativePersistence } from '@firebase/auth';
 import { getFirestore } from 'firebase/firestore';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -14,14 +13,17 @@ const firebaseConfig = {
   measurementId: "G-WM7MQVJERX"
 };
 
-const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
+// Initialize Firebase App safely
+const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
 
-// getReactNativePersistence ships in the React Native build of @firebase/auth
-// but is absent from its public type declarations, hence the cast.
-const getReactNativePersistence = (FirebaseAuth as any).getReactNativePersistence;
+// Prevent multiple initializeAuth calls during hot reloads or multiple imports
+let auth: any;
+try {
+  const persistence = (getReactNativePersistence as any)(AsyncStorage);
+  auth = initializeAuth(app, { persistence });
+} catch (error) {
+  auth = getAuth(app);
+}
 
-export const auth = initializeAuth(app, {
-  persistence: getReactNativePersistence(AsyncStorage),
-});
-
+export { auth };
 export const db = getFirestore(app);
