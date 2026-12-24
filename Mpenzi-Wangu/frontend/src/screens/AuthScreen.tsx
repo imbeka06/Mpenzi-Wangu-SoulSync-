@@ -166,6 +166,67 @@ export default function AuthScreen({
     onLoginSuccess(uid, cleanCode);
   };
 
+  // Developer shortcut: only in development builds. Uses a dev account and a
+  // private dev space (code DEVSPC) so normal users never see it.
+  const handleDevLogin = async () => {
+    const devEmail = process.env.EXPO_PUBLIC_DEV_EMAIL;
+    const devPassword = process.env.EXPO_PUBLIC_DEV_PASSWORD;
+    if (!devEmail || !devPassword) {
+      Alert.alert('Dev Space', 'Set EXPO_PUBLIC_DEV_EMAIL and EXPO_PUBLIC_DEV_PASSWORD in frontend/.env.');
+      return;
+    }
+    setBusy(true);
+    try {
+      let uid = '';
+      try {
+        const cred = await signInWithEmailAndPassword(auth, devEmail, devPassword);
+        uid = cred.user.uid;
+      } catch (error: any) {
+        if (
+          error?.code === 'auth/invalid-credential' ||
+          error?.code === 'auth/user-not-found'
+        ) {
+          const cred = await createUserWithEmailAndPassword(auth, devEmail, devPassword);
+          uid = cred.user.uid;
+        } else {
+          throw error;
+        }
+      }
+
+      const devCoupleId = 'DEVSPC';
+      const coupleRef = doc(db, 'couples', devCoupleId);
+      await runTransaction(db, async (transaction) => {
+        const snap = await transaction.get(coupleRef);
+        if (!snap.exists()) {
+          transaction.set(coupleRef, {
+            coupleId: devCoupleId,
+            ownerId: uid,
+            members: [uid],
+            status: 'connected',
+            isDev: true,
+            createdAt: new Date().toISOString(),
+          });
+        } else if (snap.data().ownerId !== uid) {
+          throw new Error('DEV_SPACE_TAKEN');
+        }
+      });
+      await setDoc(
+        doc(db, 'users', uid),
+        { email: devEmail, coupleId: devCoupleId, updatedAt: new Date().toISOString() },
+        { merge: true }
+      );
+      onLoginSuccess(uid, devCoupleId);
+    } catch (error: any) {
+      if (error?.message === 'DEV_SPACE_TAKEN') {
+        Alert.alert('Dev Space', 'The dev space code is already owned by another account.');
+      } else {
+        Alert.alert('Dev Space Error', authErrorMessage(error));
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleSubmit = async () => {
     if (mode !== 'join' && (!email.trim() || !password)) {
       Alert.alert('Missing Fields', 'Please enter your email and password.');
@@ -307,6 +368,18 @@ export default function AuthScreen({
               <Text style={styles.buttonText}>{buttonLabel}</Text>
             )}
           </TouchableOpacity>
+
+          {__DEV__ && (
+            <TouchableOpacity
+              style={[styles.devButton, { borderColor: colors.border }, busy && { opacity: 0.7 }]}
+              onPress={handleDevLogin}
+              disabled={busy}
+            >
+              <Text style={[styles.devButtonText, { color: colors.subText }]}>
+                Developer Space (no login)
+              </Text>
+            </TouchableOpacity>
+          )}
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -348,4 +421,13 @@ const styles = StyleSheet.create({
   hint: { fontSize: 11, marginBottom: 14, textAlign: 'center' },
   button: { padding: 15, borderRadius: 14, alignItems: 'center' },
   buttonText: { color: '#FFF', fontWeight: '800', fontSize: 15 },
+  devButton: {
+    marginTop: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    alignItems: 'center',
+  },
+  devButtonText: { fontSize: 12, fontWeight: '700' },
 });
