@@ -38,9 +38,11 @@ service cloud.firestore {
 
       // Update (join): one free seat, partner adds only themselves.
       allow update: if isAuth()
-        && resource.data.members.size() < 2
-        && !(request.auth.uid in resource.data.members)
-        && request.resource.data.members == resource.data.members + [request.auth.uid]
+        && resource.data.members.size() == 1
+        && resource.data.members[0] != request.auth.uid
+        && request.resource.data.members.size() == 2
+        && request.resource.data.members[0] == resource.data.members[0]
+        && request.resource.data.members[1] == request.auth.uid
         && request.resource.data.ownerId == resource.data.ownerId;
 
       allow delete: if false;
