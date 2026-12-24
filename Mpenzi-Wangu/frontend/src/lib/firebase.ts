@@ -1,5 +1,6 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { initializeAuth, getAuth, getReactNativePersistence } from '@firebase/auth';
+import { initializeAuth, getAuth } from '@firebase/auth';
+import * as FirebaseAuth from '@firebase/auth';
 import { getFirestore } from 'firebase/firestore';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -19,7 +20,8 @@ const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
 // Prevent multiple initializeAuth calls during hot reloads or multiple imports
 let auth: any;
 try {
-  const persistence = (getReactNativePersistence as any)(AsyncStorage);
+  const getReactNativePersistence = (FirebaseAuth as any).getReactNativePersistence;
+  const persistence = getReactNativePersistence(AsyncStorage);
   auth = initializeAuth(app, { persistence });
 } catch (error) {
   auth = getAuth(app);

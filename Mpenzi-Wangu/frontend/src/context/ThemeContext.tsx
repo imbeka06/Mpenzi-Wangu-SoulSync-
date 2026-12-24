@@ -1,6 +1,16 @@
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useContext, useEffect, useState } from 'react';
+import { useColorScheme } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
-export type ThemeKey = 'pink' | 'dark' | 'gold' | 'blue' | 'green' | 'lavender';
+export type ThemeKey =
+  | 'system'
+  | 'light'
+  | 'dark'
+  | 'pink'
+  | 'gold'
+  | 'blue'
+  | 'green'
+  | 'lavender';
 
 export interface ThemeColors {
   background: string;
@@ -12,7 +22,16 @@ export interface ThemeColors {
   inputText: string;
 }
 
-export const THEMES: Record<ThemeKey, ThemeColors> = {
+export const THEMES: Record<Exclude<ThemeKey, 'system'>, ThemeColors> = {
+  light: {
+    background: '#F7F7FA',
+    cardBg: '#FFFFFF',
+    primary: '#FF6B8B',
+    headerText: '#1F2937',
+    subText: '#6B7280',
+    border: '#E5E7EB',
+    inputText: '#111827',
+  },
   pink: {
     background: '#FFF5F7',
     cardBg: '#FFFFFF',
@@ -69,23 +88,62 @@ export const THEMES: Record<ThemeKey, ThemeColors> = {
   },
 };
 
-const ThemeContext = createContext({
-  themeKey: 'pink' as ThemeKey,
-  colors: THEMES.pink,
-  setThemeKey: (key: ThemeKey) => {},
+const STORAGE_KEY = 'mpenzi_theme';
+
+const isThemeKey = (value: any): value is ThemeKey =>
+  value === 'system' || (typeof value === 'string' && value in THEMES);
+
+export const resolveTheme = (
+  key: ThemeKey,
+  scheme: 'light' | 'dark' | null | undefined
+): ThemeColors => {
+  if (key === 'system') {
+    return scheme === 'dark' ? THEMES.dark : THEMES.light;
+  }
+  return THEMES[key] || THEMES.light;
+};
+
+interface ThemeContextValue {
+  themeKey: ThemeKey;
+  colors: ThemeColors;
+  isDark: boolean;
+  setThemeKey: (key: ThemeKey) => void;
+}
+
+const ThemeContext = createContext<ThemeContextValue>({
+  themeKey: 'system',
+  colors: THEMES.light,
+  isDark: false,
+  setThemeKey: () => {},
 });
 
 export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
-  const [themeKey, setThemeKey] = useState<ThemeKey>('pink');
+  const systemScheme = useColorScheme();
+  const [themeKey, setThemeKeyState] = useState<ThemeKey>('system');
+
+  // Load saved choice. Default is "system" (follows the phone theme).
+  useEffect(() => {
+    let mounted = true;
+    AsyncStorage.getItem(STORAGE_KEY)
+      .then((saved) => {
+        if (mounted && isThemeKey(saved)) setThemeKeyState(saved);
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const setThemeKey = (key: ThemeKey) => {
+    setThemeKeyState(key);
+    AsyncStorage.setItem(STORAGE_KEY, key).catch(() => {});
+  };
+
+  const colors = resolveTheme(themeKey, systemScheme);
+  const isDark = themeKey === 'system' ? systemScheme === 'dark' : themeKey !== 'light' && themeKey !== 'pink' && themeKey !== 'blue' && themeKey !== 'green' && themeKey !== 'lavender';
 
   return (
-    <ThemeContext.Provider
-      value={{
-        themeKey,
-        colors: THEMES[themeKey],
-        setThemeKey,
-      }}
-    >
+    <ThemeContext.Provider value={{ themeKey, colors, isDark, setThemeKey }}>
       {children}
     </ThemeContext.Provider>
   );

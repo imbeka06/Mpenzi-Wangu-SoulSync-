@@ -1,138 +1,351 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, KeyboardAvoidingView, Platform, ScrollView } from 'react-native';
+import {
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  StyleSheet,
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  ActivityIndicator,
+} from 'react-native';
 import { createUserWithEmailAndPassword, signInWithEmailAndPassword } from '@firebase/auth';
-import { doc, setDoc } from 'firebase/firestore';
+import { doc, getDoc, setDoc, runTransaction } from 'firebase/firestore';
 import { auth, db } from '../lib/firebase';
+import { useTheme } from '../context/ThemeContext';
 
-export default function AuthScreen({ onLoginSuccess }: { onLoginSuccess: (userId: string, coupleId: string) => void }) {
+type Mode = 'login' | 'create' | 'join';
+
+// 6-character code without confusing characters (0/O, 1/I).
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+const generateCode = () => {
+  let code = '';
+  for (let i = 0; i < 6; i++) {
+    code += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
+  }
+  return code;
+};
+
+const authErrorMessage = (error: any): string => {
+  switch (error?.code) {
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'Wrong email or password.';
+    case 'auth/email-already-in-use':
+      return 'This email is already registered. Log in instead.';
+    case 'auth/invalid-email':
+      return 'Please enter a valid email address.';
+    case 'auth/weak-password':
+      return 'Password must be at least 6 characters.';
+    default:
+      return error?.message || 'Something went wrong. Please try again.';
+  }
+};
+
+export default function AuthScreen({
+  onLoginSuccess,
+}: {
+  onLoginSuccess: (userId: string, coupleId: string) => void;
+}) {
+  const { colors } = useTheme();
+  const [mode, setMode] = useState<Mode>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [coupleId, setCoupleId] = useState('');
-  const [isSignUp, setIsSignUp] = useState(false);
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
 
-  // Standard Auth Handler
-  const handleAuth = async () => {
-    if (!email || !password || !coupleId) {
-      Alert.alert('Missing Fields', 'Please fill in email, password, and couple code.');
+  // Load the couple code from the user profile after login.
+  const finishLogin = async (uid: string) => {
+    const snap = await getDoc(doc(db, 'users', uid));
+    const coupleId = snap.exists() ? snap.data().coupleId : '';
+    if (!coupleId) {
+      Alert.alert('No Couple Space', 'Create a space or join one with a partner code.');
+      return;
+    }
+    onLoginSuccess(uid, coupleId);
+  };
+
+  const handleLogin = async () => {
+    const userCredential = await signInWithEmailAndPassword(auth, email.trim(), password);
+    await finishLogin(userCredential.user.uid);
+  };
+
+  const handleCreate = async () => {
+    const userCredential = await createUserWithEmailAndPassword(auth, email.trim(), password);
+    const uid = userCredential.user.uid;
+
+    // Find a free couple code.
+    let coupleCode = '';
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const candidate = generateCode();
+      const existing = await getDoc(doc(db, 'couples', candidate));
+      if (!existing.exists()) {
+        coupleCode = candidate;
+        break;
+      }
+    }
+    if (!coupleCode) throw new Error('Could not create a code. Please try again.');
+
+    const now = new Date().toISOString();
+    await setDoc(doc(db, 'couples', coupleCode), {
+      coupleId: coupleCode,
+      ownerId: uid,
+      members: [uid],
+      status: 'waiting',
+      createdAt: now,
+    });
+    await setDoc(
+      doc(db, 'users', uid),
+      { email: userCredential.user.email, coupleId: coupleCode, createdAt: now },
+      { merge: true }
+    );
+
+    Alert.alert(
+      'Space Created 💕',
+      `Your couple code is ${coupleCode}. Give it to your partner to join.`
+    );
+    onLoginSuccess(uid, coupleCode);
+  };
+
+  const handleJoin = async () => {
+    const cleanCode = code.trim().toUpperCase();
+    if (cleanCode.length < 4) {
+      Alert.alert('Invalid Code', 'Enter the couple code your partner shared with you.');
       return;
     }
 
+    // Log in if the account exists; otherwise create the account first.
+    let uid = '';
     try {
-      const cleanCoupleId = coupleId.trim().toLowerCase();
-      if (isSignUp) {
-        const userCredential = await createUserWithEmailAndPassword(auth, email, password);
-        const user = userCredential.user;
-
-        await setDoc(doc(db, 'users', user.uid), {
-          email: user.email,
-          coupleId: cleanCoupleId,
-          createdAt: new Date().toISOString(),
-        });
-
-        onLoginSuccess(user.uid, cleanCoupleId);
-      } else {
-        const userCredential = await signInWithEmailAndPassword(auth, email, password);
-        onLoginSuccess(userCredential.user.uid, cleanCoupleId);
-      }
+      const userCredential = await signInWithEmailAndPassword(auth, email.trim(), password);
+      uid = userCredential.user.uid;
     } catch (error: any) {
-      Alert.alert('Auth Error', error.message);
+      if (
+        error?.code === 'auth/invalid-credential' ||
+        error?.code === 'auth/user-not-found'
+      ) {
+        try {
+          const userCredential = await createUserWithEmailAndPassword(auth, email.trim(), password);
+          uid = userCredential.user.uid;
+        } catch (createError: any) {
+          if (createError?.code === 'auth/email-already-in-use') {
+            throw new Error('This email already has an account. Check your password.');
+          }
+          throw createError;
+        }
+      } else {
+        throw error;
+      }
+    }
+
+    const coupleRef = doc(db, 'couples', cleanCode);
+    await runTransaction(db, async (transaction) => {
+      const snap = await transaction.get(coupleRef);
+      if (!snap.exists()) throw new Error('INVALID_CODE');
+      const data = snap.data();
+      const members: string[] = data.members || [];
+      if (members.includes(uid)) return;
+      if (members.length >= 2) throw new Error('SPACE_FULL');
+      transaction.update(coupleRef, {
+        members: [...members, uid],
+        status: 'connected',
+        connectedAt: new Date().toISOString(),
+      });
+    });
+
+    await setDoc(
+      doc(db, 'users', uid),
+      { email: email.trim(), coupleId: cleanCode, updatedAt: new Date().toISOString() },
+      { merge: true }
+    );
+
+    onLoginSuccess(uid, cleanCode);
+  };
+
+  const handleSubmit = async () => {
+    if (mode !== 'join' && (!email.trim() || !password)) {
+      Alert.alert('Missing Fields', 'Please enter your email and password.');
+      return;
+    }
+    if (mode === 'join' && (!email.trim() || !password || !code.trim())) {
+      Alert.alert('Missing Fields', 'Please enter the couple code, email and password.');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      if (mode === 'login') await handleLogin();
+      else if (mode === 'create') await handleCreate();
+      else await handleJoin();
+    } catch (error: any) {
+      if (error?.message === 'INVALID_CODE') {
+        Alert.alert('Wrong Code', 'No couple space uses this code. Check it and try again.');
+      } else if (error?.message === 'SPACE_FULL') {
+        Alert.alert('Space Full', 'This couple space already has two partners.');
+      } else {
+        Alert.alert('Auth Error', authErrorMessage(error));
+      }
+    } finally {
+      setBusy(false);
     }
   };
 
-  // Dev Tool Direct Bypass Handlers
-  const handleDevBypass = (devUserId: string, devCoupleId: string) => {
-    onLoginSuccess(devUserId, devCoupleId);
-  };
+  const modes: { key: Mode; label: string }[] = [
+    { key: 'login', label: 'Log In' },
+    { key: 'create', label: 'Create Space' },
+    { key: 'join', label: 'Join with Code' },
+  ];
+
+  const buttonLabel =
+    mode === 'login' ? 'Log In' : mode === 'create' ? 'Create Our Space' : 'Join Space';
 
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.container}>
-      <ScrollView contentContainerStyle={styles.scrollContainer} keyboardShouldPersistTaps="handled">
-        
-        {/* Main Auth Card */}
-        <View style={styles.card}>
-          <Text style={styles.title}>Mpenzi-Wangu 💕</Text>
-          <Text style={styles.subtitle}>{isSignUp ? 'Create your shared couple space' : 'Welcome back, my love'}</Text>
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      style={[styles.container, { backgroundColor: colors.background }]}
+    >
+      <ScrollView
+        contentContainerStyle={styles.scrollContainer}
+        keyboardShouldPersistTaps="handled"
+      >
+        <View style={[styles.card, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
+          <Text style={[styles.title, { color: colors.headerText }]}>Mpenzi-Wangu 💕</Text>
+          <Text style={[styles.subtitle, { color: colors.subText }]}>
+            One private space for two partners
+          </Text>
+
+          <View style={[styles.modeRow, { backgroundColor: colors.background, borderColor: colors.border }]}>
+            {modes.map((m) => {
+              const active = mode === m.key;
+              return (
+                <TouchableOpacity
+                  key={m.key}
+                  style={[styles.modeBtn, active && { backgroundColor: colors.primary }]}
+                  onPress={() => setMode(m.key)}
+                >
+                  <Text style={[styles.modeText, { color: active ? '#FFF' : colors.subText }]}>
+                    {m.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          {mode === 'join' && (
+            <>
+              <TextInput
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: colors.background,
+                    borderColor: colors.border,
+                    color: colors.inputText,
+                  },
+                ]}
+                placeholder="Partner's 6-character code"
+                placeholderTextColor={colors.subText}
+                value={code}
+                onChangeText={(t) => setCode(t.toUpperCase())}
+                autoCapitalize="characters"
+                maxLength={6}
+              />
+            </>
+          )}
 
           <TextInput
-            style={styles.input}
-            placeholder="Shared Couple Code (e.g., love2026)"
-            placeholderTextColor="#A0AEC0"
-            value={coupleId}
-            onChangeText={setCoupleId}
-            autoCapitalize="none"
-          />
-          <TextInput
-            style={styles.input}
+            style={[
+              styles.input,
+              {
+                backgroundColor: colors.background,
+                borderColor: colors.border,
+                color: colors.inputText,
+              },
+            ]}
             placeholder="Email address"
-            placeholderTextColor="#A0AEC0"
+            placeholderTextColor={colors.subText}
             value={email}
             onChangeText={setEmail}
             keyboardType="email-address"
             autoCapitalize="none"
           />
           <TextInput
-            style={styles.input}
-            placeholder="Password"
-            placeholderTextColor="#A0AEC0"
+            style={[
+              styles.input,
+              {
+                backgroundColor: colors.background,
+                borderColor: colors.border,
+                color: colors.inputText,
+              },
+            ]}
+            placeholder="Password (min 6 characters)"
+            placeholderTextColor={colors.subText}
             value={password}
             onChangeText={setPassword}
             secureTextEntry
           />
 
-          <TouchableOpacity style={styles.button} onPress={handleAuth}>
-            <Text style={styles.buttonText}>{isSignUp ? 'Create Space' : 'Log In'}</Text>
-          </TouchableOpacity>
+          <Text style={[styles.hint, { color: colors.subText }]}>
+            {mode === 'create'
+              ? 'You get a private code after sign up. Share it with your partner to join.'
+              : mode === 'join'
+              ? 'Enter the code from your partner. Each space accepts only two people.'
+              : 'Log in to open your shared couple space.'}
+          </Text>
 
-          <TouchableOpacity onPress={() => setIsSignUp(!isSignUp)} style={{ marginTop: 15 }}>
-            <Text style={styles.switchText}>
-              {isSignUp ? 'Already linked? Log In' : "Don't have a space yet? Sign Up"}
-            </Text>
+          <TouchableOpacity
+            style={[styles.button, { backgroundColor: colors.primary }, busy && { opacity: 0.7 }]}
+            onPress={handleSubmit}
+            disabled={busy}
+          >
+            {busy ? (
+              <ActivityIndicator color="#FFF" />
+            ) : (
+              <Text style={styles.buttonText}>{buttonLabel}</Text>
+            )}
           </TouchableOpacity>
         </View>
-
-        {/* Developer Shortcut Tools */}
-        <View style={styles.devCard}>
-          <Text style={styles.devTitle}>🛠️ Developer Shortcuts (No-Login)</Text>
-          <Text style={styles.devSubtitle}>Bypass auth instantly to test real-time chat & features</Text>
-          
-          <View style={styles.devButtonRow}>
-            <TouchableOpacity 
-              style={[styles.devButton, { backgroundColor: '#FF6B8B' }]} 
-              onPress={() => handleDevBypass('dev-user-alex', 'demo-couple-123')}
-            >
-              <Text style={styles.devButtonText}>Bypass as Partner A (Alex)</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity 
-              style={[styles.devButton, { backgroundColor: '#4A90E2' }]} 
-              onPress={() => handleDevBypass('dev-user-sam', 'demo-couple-123')}
-            >
-              <Text style={styles.devButtonText}>Bypass as Partner B (Sam)</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-
       </ScrollView>
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#FFF5F7' },
+  container: { flex: 1 },
   scrollContainer: { padding: 20, justifyContent: 'center', flexGrow: 1 },
-  card: { backgroundColor: '#FFFFFF', borderRadius: 24, padding: 24, shadowColor: '#FFD1DC', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 10, elevation: 5 },
-  title: { fontSize: 30, fontWeight: '800', color: '#D81B60', textAlign: 'center' },
-  subtitle: { fontSize: 14, color: '#718096', textAlign: 'center', marginBottom: 25, marginTop: 5 },
-  input: { backgroundColor: '#FFF5F7', borderRadius: 12, padding: 15, marginBottom: 15, borderWidth: 1, color: '#2D3748', borderColor: '#FFD1DC', fontSize: 15 },
-  button: { backgroundColor: '#FF6B8B', padding: 16, borderRadius: 12, alignItems: 'center', marginTop: 5 },
-  buttonText: { color: '#FFF', fontWeight: '700', fontSize: 16 },
-  switchText: { color: '#D81B60', textAlign: 'center', fontSize: 14, fontWeight: '600' },
-  
-  // Dev Tool Styles
-  devCard: { marginTop: 20, backgroundColor: '#F7FAFC', borderRadius: 16, padding: 18, borderWidth: 1, borderColor: '#E2E8F0', borderStyle: 'dashed' },
-  devTitle: { fontSize: 14, fontWeight: '700', color: '#4A5568', textAlign: 'center' },
-  devSubtitle: { fontSize: 11, color: '#A0AEC0', textAlign: 'center', marginBottom: 12, marginTop: 2 },
-  devButtonRow: { gap: 10 },
-  devButton: { padding: 12, borderRadius: 10, alignItems: 'center' },
-  devButtonText: { color: '#FFF', fontWeight: '700', fontSize: 13 },
+  card: {
+    borderRadius: 24,
+    padding: 22,
+    borderWidth: 1,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.08,
+    shadowRadius: 10,
+    elevation: 3,
+  },
+  title: { fontSize: 26, fontWeight: '800', textAlign: 'center' },
+  subtitle: { fontSize: 13, textAlign: 'center', marginTop: 4, marginBottom: 18 },
+  modeRow: {
+    flexDirection: 'row',
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 4,
+    marginBottom: 16,
+  },
+  modeBtn: { flex: 1, paddingVertical: 9, borderRadius: 10, alignItems: 'center' },
+  modeText: { fontSize: 11, fontWeight: '800' },
+  input: {
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    marginBottom: 12,
+    borderWidth: 1,
+    fontSize: 14,
+  },
+  hint: { fontSize: 11, marginBottom: 14, textAlign: 'center' },
+  button: { padding: 15, borderRadius: 14, alignItems: 'center' },
+  buttonText: { color: '#FFF', fontWeight: '800', fontSize: 15 },
 });

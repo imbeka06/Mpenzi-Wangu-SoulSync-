@@ -10,14 +10,12 @@ import {
   Dimensions,
 } from 'react-native';
 import {
-  Heart,
   Calendar,
   MessageCircle,
   AlertCircle,
   Music,
   PenTool,
   Image as ImageIcon,
-  Settings,
   Disc,
 } from 'lucide-react-native';
 import { doc, onSnapshot } from 'firebase/firestore';
@@ -27,7 +25,7 @@ import { useTheme } from '../context/ThemeContext';
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
 export default function HomeScreen({
-  coupleId = 'couple_demo_123',
+  coupleId = '',
   onNavigate,
 }: {
   coupleId?: string;
@@ -61,7 +59,7 @@ export default function HomeScreen({
     return () => unsubscribe();
   }, [coupleId]);
 
-  // Continuous Smooth Marquee Ticker Animation Loop
+  // Smooth Marquee Ticker Animation Loop
   useEffect(() => {
     if (!songOfTheDay) return;
 
@@ -80,136 +78,61 @@ export default function HomeScreen({
   }, [songOfTheDay]);
 
   const marqueeText = songOfTheDay
-    ? `🎵 MPENZI'S SONG OF THE DAY: "${songOfTheDay.title}" — Dedicated by ${songOfTheDay.setBy}: "${songOfTheDay.dedication}" 💕   Tap to Listen Together!   `
-    : `🎵 MPENZI'S SONG OF THE DAY: Set your special song in Love Playlist! 💕   Tap to Open Jam Room!   `;
+    ? `🎵 Song of the Day: "${songOfTheDay.title}" — "${songOfTheDay.dedication}" 💕   Tap to listen together!   `
+    : `🎵 Set your Song of the Day in Music 💕   Tap to open Jam Room!   `;
+
+  const actions = [
+    { screen: 'chat', label: 'Talk', desc: 'Calls & chat', Icon: MessageCircle, color: colors.primary },
+    { screen: 'music', label: 'Music', desc: 'Shared playlist', Icon: Music, color: '#8E44AD' },
+    { screen: 'cycle', label: 'Mwezi Care', desc: 'Cycle tracker', Icon: Calendar, color: colors.headerText },
+    { screen: 'sweetNotes', label: 'Sweet Notes', desc: 'Love letters', Icon: PenTool, color: '#E67E22' },
+    { screen: 'gallery', label: 'Gallery', desc: 'Our memories', Icon: ImageIcon, color: '#27AE60' },
+    { screen: 'sos', label: 'SOS Care', desc: 'Emergency alert', Icon: AlertCircle, color: '#E53E3E' },
+  ];
 
   return (
     <ScrollView
       style={[styles.container, { backgroundColor: colors.background }]}
       contentContainerStyle={styles.content}
     >
-      {/* Top Welcome Header */}
-      <View style={styles.topHeader}>
-        <View>
-          <Text style={[styles.welcomeText, { color: colors.headerText }]}>
-            Welcome Home 💕
-          </Text>
-          <Text style={[styles.subWelcomeText, { color: colors.subText }]}>
-            Mpenzi-Wangu Couple Space
-          </Text>
-        </View>
-        <TouchableOpacity
-          style={[
-            styles.settingsGearBtn,
-            { backgroundColor: colors.cardBg, borderColor: colors.border },
-          ]}
-          onPress={() => onNavigate('settings')}
-        >
-          <Settings color={colors.primary} size={22} />
-        </TouchableOpacity>
-      </View>
+      <Text style={[styles.welcomeText, { color: colors.headerText }]}>
+        Welcome home 💕
+      </Text>
+      <Text style={[styles.subWelcomeText, { color: colors.subText }]}>
+        Your private space for two
+      </Text>
 
-      {/* ANIMATED MARQUEE TICKER BANNER */}
+      {/* Song of the Day ticker */}
       <TouchableOpacity
-        style={[
-          styles.tickerBannerContainer,
-          { backgroundColor: colors.primary, borderColor: colors.border },
-        ]}
+        style={[styles.ticker, { backgroundColor: colors.primary }]}
         onPress={() => onNavigate('music')}
         activeOpacity={0.85}
       >
         <View style={styles.tickerBadge}>
-          <Disc color="#FFFFFF" size={16} />
+          <Disc color="#FFFFFF" size={15} />
         </View>
-
         <View style={styles.tickerClipWindow}>
           <Animated.Text
             numberOfLines={1}
-            style={[
-              styles.tickerText,
-              { transform: [{ translateX: scrollX }] },
-            ]}
+            style={[styles.tickerText, { transform: [{ translateX: scrollX }] }]}
           >
             {marqueeText}
           </Animated.Text>
         </View>
       </TouchableOpacity>
 
-      {/* Love Banner */}
-      <View
-        style={[
-          styles.banner,
-          { backgroundColor: colors.cardBg, borderColor: colors.border },
-        ]}
-      >
-        <Heart color={colors.primary} size={40} fill={colors.primary} />
-        <Text style={[styles.bannerTitle, { color: colors.headerText }]}>
-          Connected in Love 💕
-        </Text>
-        <Text style={[styles.bannerSubtitle, { color: colors.subText }]}>
-          Your private couple space is active
-        </Text>
-      </View>
-
-      <Text style={[styles.sectionHeader, { color: colors.subText }]}>
-        Quick Actions
-      </Text>
-
-      {/* Quick Action Grid */}
       <View style={styles.grid}>
-        <TouchableOpacity
-          style={[styles.card, { backgroundColor: colors.cardBg, borderColor: colors.border }]}
-          onPress={() => onNavigate('chat')}
-        >
-          <MessageCircle color={colors.primary} size={28} />
-          <Text style={[styles.cardTitle, { color: colors.inputText }]}>Talk with Mpenzi</Text>
-          <Text style={[styles.cardDesc, { color: colors.subText }]}>Calls, video & chat</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.card, { backgroundColor: colors.cardBg, borderColor: colors.border }]}
-          onPress={() => onNavigate('music')}
-        >
-          <Music color="#8E44AD" size={28} />
-          <Text style={[styles.cardTitle, { color: colors.inputText }]}>Love Playlist</Text>
-          <Text style={[styles.cardDesc, { color: colors.subText }]}>Spotify & YouTube Jam</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.card, { backgroundColor: colors.cardBg, borderColor: colors.border }]}
-          onPress={() => onNavigate('cycle')}
-        >
-          <Calendar color={colors.headerText} size={28} />
-          <Text style={[styles.cardTitle, { color: colors.inputText }]}>Mwezi Care</Text>
-          <Text style={[styles.cardDesc, { color: colors.subText }]}>Cycle & symptom tracker</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.card, { backgroundColor: colors.cardBg, borderColor: colors.border }]}
-          onPress={() => onNavigate('sweetNotes')}
-        >
-          <View style={styles.badgeRow}>
-            <PenTool color="#E67E22" size={28} />
-            <View style={[styles.unreadBadge, { backgroundColor: colors.primary }]} />
-          </View>
-          <Text style={[styles.cardTitle, { color: colors.inputText }]}>Sweet Notes</Text>
-          <Text style={[styles.cardDesc, { color: colors.subText }]}>Notepad with music</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.card, { backgroundColor: colors.cardBg, borderColor: colors.border }]}
-          onPress={() => onNavigate('gallery')}
-        >
-          <ImageIcon color="#27AE60" size={28} />
-          <Text style={[styles.cardTitle, { color: colors.inputText }]}>Our Gallery</Text>
-          <Text style={[styles.cardDesc, { color: colors.subText }]}>Photos, videos & collages</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity style={[styles.card, styles.sosCard]} onPress={() => onNavigate('sos')}>
-          <AlertCircle color="#E53E3E" size={28} />
-          <Text style={[styles.cardTitle, { color: '#E53E3E' }]}>SOS Care</Text>
-          <Text style={[styles.cardDesc, { color: colors.subText }]}>Instant emergency alert</Text>
-        </TouchableOpacity>
+        {actions.map(({ screen, label, desc, Icon, color }) => (
+          <TouchableOpacity
+            key={screen}
+            style={[styles.card, { backgroundColor: colors.cardBg, borderColor: colors.border }]}
+            onPress={() => onNavigate(screen)}
+          >
+            <Icon color={color} size={24} />
+            <Text style={[styles.cardTitle, { color: colors.inputText }]}>{label}</Text>
+            <Text style={[styles.cardDesc, { color: colors.subText }]}>{desc}</Text>
+          </TouchableOpacity>
+        ))}
       </View>
     </ScrollView>
   );
@@ -217,26 +140,28 @@ export default function HomeScreen({
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  content: { padding: 20 },
-  topHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 15 },
+  content: { padding: 16, paddingBottom: 32 },
   welcomeText: { fontSize: 20, fontWeight: '800' },
-  subWelcomeText: { fontSize: 12 },
-  settingsGearBtn: { padding: 10, borderRadius: 20, borderWidth: 1 },
-
-  tickerBannerContainer: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, paddingHorizontal: 14, borderRadius: 18, marginBottom: 20, overflow: 'hidden', elevation: 4 },
-  tickerBadge: { backgroundColor: 'rgba(255, 255, 255, 0.25)', padding: 6, borderRadius: 12, marginRight: 10 },
+  subWelcomeText: { fontSize: 12, marginTop: 2, marginBottom: 14 },
+  ticker: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 11,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    marginBottom: 16,
+    overflow: 'hidden',
+  },
+  tickerBadge: {
+    backgroundColor: 'rgba(255, 255, 255, 0.25)',
+    padding: 5,
+    borderRadius: 10,
+    marginRight: 8,
+  },
   tickerClipWindow: { flex: 1, overflow: 'hidden' },
-  tickerText: { color: '#FFFFFF', fontWeight: '800', fontSize: 13 },
-
-  banner: { padding: 24, borderRadius: 24, alignItems: 'center', marginBottom: 25, borderWidth: 1 },
-  bannerTitle: { fontSize: 22, fontWeight: '800', marginTop: 10 },
-  bannerSubtitle: { fontSize: 13, marginTop: 4 },
-  sectionHeader: { fontSize: 16, fontWeight: '700', marginBottom: 15 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
-  card: { width: '48%', padding: 18, borderRadius: 18, borderWidth: 1, gap: 6 },
-  sosCard: { borderColor: '#FED7D7', backgroundColor: '#FFF5F5' },
-  cardTitle: { fontSize: 15, fontWeight: '700' },
+  tickerText: { color: '#FFFFFF', fontWeight: '700', fontSize: 12 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  card: { width: '48%', padding: 14, borderRadius: 16, borderWidth: 1, gap: 4 },
+  cardTitle: { fontSize: 14, fontWeight: '700', marginTop: 2 },
   cardDesc: { fontSize: 11 },
-  badgeRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  unreadBadge: { width: 10, height: 10, borderRadius: 5 },
 });

@@ -35,8 +35,8 @@ import { useTheme } from '../context/ThemeContext';
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
 export default function GalleryScreen({
-  coupleId = 'couple_demo_123',
-  userId = 'user_1',
+  coupleId = '',
+  userId = '',
 }: {
   coupleId?: string;
   userId?: string;

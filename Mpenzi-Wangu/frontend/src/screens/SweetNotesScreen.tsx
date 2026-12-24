@@ -37,8 +37,8 @@ import { db } from '../lib/firebase';
 import { useTheme } from '../context/ThemeContext';
 
 export default function SweetNotesScreen({
-  coupleId = 'couple_demo_123',
-  userId = 'user_1',
+  coupleId = '',
+  userId = '',
 }: {
   coupleId?: string;
   userId?: string;

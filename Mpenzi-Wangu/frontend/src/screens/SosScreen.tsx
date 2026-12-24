@@ -26,7 +26,7 @@ import { db } from '../lib/firebase';
 import { useTheme } from '../context/ThemeContext';
 
 export default function SOSScreen({
-  coupleId = 'couple_demo_123',
+  coupleId = '',
 }: {
   coupleId?: string;
 }) {
@@ -173,15 +173,15 @@ export default function SOSScreen({
       contentContainerStyle={styles.content}
     >
       {/* HEADER */}
-      <View style={[styles.headerCard, { backgroundColor: '#FFF5F5', borderColor: '#FED7D7' }]}>
+      <View style={[styles.headerCard, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
         <AlertCircle color="#E53E3E" size={36} />
         <Text style={styles.title}>SOS Emergency Care 🛡️</Text>
-        <Text style={styles.subtitle}>
+        <Text style={[styles.subtitle, { color: colors.subText }]}>
           Instant emergency calls, SMS & WhatsApp alerts with live GPS coordinates
         </Text>
 
         <TouchableOpacity
-          style={styles.setupToggleBtn}
+          style={[styles.setupToggleBtn, { backgroundColor: colors.background, borderColor: colors.border }]}
           onPress={() => setIsSettingUp(!isSettingUp)}
         >
           <Settings color="#E53E3E" size={16} />
@@ -244,7 +244,7 @@ export default function SOSScreen({
 
           {/* Location Loading Indicator Overlay */}
           {isFetchingLocation && (
-            <View style={styles.fetchingBox}>
+            <View style={[styles.fetchingBox, { backgroundColor: colors.background, borderColor: colors.border }]}>
               <ActivityIndicator color="#E53E3E" size="small" />
               <Text style={styles.fetchingText}>Acquiring GPS Live Coordinates...</Text>
             </View>

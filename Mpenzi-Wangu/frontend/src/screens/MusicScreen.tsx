@@ -33,8 +33,8 @@ import { db } from '../lib/firebase';
 import { useTheme } from '../context/ThemeContext';
 
 export default function MusicScreen({
-  coupleId = 'couple_demo_123',
-  userId = 'user_1',
+  coupleId = '',
+  userId = '',
   onStartVoiceCall,
 }: {
   coupleId?: string;
@@ -424,20 +424,23 @@ export default function MusicScreen({
               <YoutubePlayer
                 height={190}
                 play={isPlaying}
+                key={`yt-${youtubeVideoId}`}
                 videoId={youtubeVideoId}
                 onChangeState={(state: string) => {
-                  if (state === 'ended') setIsPlaying(false);
+                  if (state === 'ended') { setIsPlaying(false); if (coupleId) setDoc(doc(db, 'couples', coupleId, 'musicRoom', 'session'), { isPlaying: false, updatedAt: new Date().toISOString() }, { merge: true }).catch(() => {}); }
                 }}
               />
             </View>
           ) : (
             <View style={styles.spotifyFrameContainer}>
               <WebView
+                key={`sp-${spotifyTrackId}-${isPlaying}`}
                 style={{ height: 180, borderRadius: 16 }}
                 source={{
-                  uri: `https://open.spotify.com/embed/track/${spotifyTrackId}?utm_source=generator&theme=0`,
+                  uri: `https://open.spotify.com/embed/track/${spotifyTrackId}?utm_source=generator&theme=0&autoplay=${isPlaying ? 1 : 0}`,
                 }}
                 allowsInlineMediaPlayback={true}
+                mediaPlaybackRequiresUserAction={false}
               />
             </View>
           )}
@@ -547,6 +550,21 @@ export default function MusicScreen({
                   setDedicationNote(song.note);
                   setActiveTab('jamRoom');
                   setIsPlaying(true);
+                  if (coupleId) {
+                    setDoc(
+                      doc(db, 'couples', coupleId, 'musicRoom', 'session'),
+                      {
+                        youtubeVideoId: song.videoId || 'mFBJtuQ1Llc',
+                        spotifyTrackId: song.trackId || '0KH3p7X1E3k4m4s3',
+                        jamSource: song.type === 'spotify' ? 'spotify' : 'youtube',
+                        songTitle: song.title,
+                        dedicationNote: song.note,
+                        isPlaying: true,
+                        updatedAt: new Date().toISOString(),
+                      },
+                      { merge: true }
+                    ).catch(() => {});
+                  }
                 }}
               >
                 {song.type === 'spotify' ? (

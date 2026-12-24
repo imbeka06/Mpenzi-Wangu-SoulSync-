@@ -1,0 +1,55 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---- helpers -------------------------------------------------------
+    function isAuth() {
+      return request.auth != null;
+    }
+    function userCoupleId() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.coupleId;
+    }
+    function isMember(coupleId) {
+      return isAuth()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && userCoupleId() == coupleId;
+    }
+
+    // ---- user profiles: you own your own doc ----------------------------
+    match /users/{userId} {
+      allow read, write: if isAuth() && request.auth.uid == userId;
+    }
+
+    // ---- couple spaces: only the two partners ---------------------------
+    match /couples/{coupleId} {
+      // Members can read their space. A logged-in user can read a waiting
+      // space (one free seat) to join it with the code.
+      allow get: if isAuth() && (
+        (request.auth.uid in resource.data.members) ||
+        (resource.data.members.size() < 2 && resource.data.status == 'waiting')
+      );
+      allow list: if false;
+
+      // Create: creator only, alone as the first member.
+      allow create: if isAuth()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.members.size() == 1
+        && request.resource.data.members[0] == request.auth.uid;
+
+      // Update (join): one free seat, partner adds only themselves.
+      allow update: if isAuth()
+        && resource.data.members.size() < 2
+        && !(request.auth.uid in resource.data.members)
+        && request.resource.data.members == resource.data.members + [request.auth.uid]
+        && request.resource.data.ownerId == resource.data.ownerId;
+
+      allow delete: if false;
+
+      // Everything inside the space (chat, music, cycle, notes, SOS, ...)
+      // is open only to the two members.
+      match /{document=**} {
+        allow read, write: if isMember(coupleId);
+      }
+    }
+  }
+}
