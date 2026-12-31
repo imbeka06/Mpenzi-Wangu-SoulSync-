@@ -52,12 +52,18 @@ service cloud.firestore {
       // partner to join with the same code.
       allow update: if isAuth()
         && request.auth.uid in resource.data.members
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'status', 'ownerId'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'status', 'ownerId', 'genders'])
         && request.resource.data.members.size() == 1
         && resource.data.members.size() > 1
         && request.resource.data.members[0] in resource.data.members
         && request.resource.data.ownerId == request.resource.data.members[0]
         && request.resource.data.status == 'waiting';
+
+      // Update (gender): a member can change the genders map only.
+      allow update: if isAuth()
+        && request.auth.uid in resource.data.members
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['genders'])
+        && request.resource.data.members == resource.data.members;
 
       allow delete: if false;
 

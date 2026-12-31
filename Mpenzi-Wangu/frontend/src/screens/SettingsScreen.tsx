@@ -16,6 +16,7 @@ import { doc, getDoc, setDoc, updateDoc, onSnapshot } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useTheme, ThemeKey, THEMES } from '../context/ThemeContext';
 import { getAppIconName, isIconSwitchAvailable, setAppIcon } from '../lib/appIcon';
+import { Gender, GENDER_OPTIONS, genderOf } from '../lib/gender';
 
 export default function SettingsScreen({
   userId,
@@ -33,8 +34,10 @@ export default function SettingsScreen({
   const [displayName, setDisplayName] = useState('');
   const [aboutBio, setAboutBio] = useState('');
   const [avatarUrl, setAvatarUrl] = useState('');
+  const [gender, setGender] = useState<Gender | ''>('');
   const [saving, setSaving] = useState(false);
   const [members, setMembers] = useState<string[]>([]);
+  const [genders, setGenders] = useState<Record<string, string>>({});
   const [spaceStatus, setSpaceStatus] = useState('');
   const [spaceBusy, setSpaceBusy] = useState(false);
   const [iconName, setIconName] = useState<string | null>(null);
@@ -63,6 +66,7 @@ export default function SettingsScreen({
           if (data.displayName) setDisplayName(data.displayName);
           if (data.aboutBio) setAboutBio(data.aboutBio);
           if (data.avatarUrl) setAvatarUrl(data.avatarUrl);
+          setGender(genderOf(data.gender));
           if (data.themeKey === 'system' || data.themeKey in THEMES) {
             setThemeKey(data.themeKey);
           }
@@ -86,6 +90,7 @@ export default function SettingsScreen({
         if (snap.exists()) {
           const data = snap.data();
           setMembers(data.members || []);
+          setGenders(data.genders || {});
           setSpaceStatus(data.status || '');
         }
       },
@@ -168,10 +173,15 @@ export default function SettingsScreen({
           onPress: async () => {
             setSpaceBusy(true);
             try {
+              const nextGenders: Record<string, string> = {};
+              Object.keys(genders).forEach((k) => {
+                if (k === userId) nextGenders[k] = genders[k];
+              });
               await updateDoc(doc(db, 'couples', coupleId), {
                 members: [userId],
                 status: 'waiting',
                 ownerId: userId,
+                genders: nextGenders,
               });
               Alert.alert('Partner removed', 'Your space is waiting for a partner. Share the code to add again.');
             } catch (error: any) {
@@ -198,11 +208,16 @@ export default function SettingsScreen({
             setSpaceBusy(true);
             try {
               const remaining = members.filter((m) => m !== userId);
+              const nextGenders: Record<string, string> = {};
+              remaining.forEach((m) => {
+                if (genders[m]) nextGenders[m] = genders[m];
+              });
               if (remaining.length > 0) {
                 await updateDoc(doc(db, 'couples', coupleId), {
                   members: remaining,
                   status: 'waiting',
                   ownerId: remaining[0],
+                  genders: nextGenders,
                 });
               }
               await setDoc(doc(db, 'users', userId), { coupleId: '' }, { merge: true });
@@ -235,10 +250,16 @@ export default function SettingsScreen({
           avatarUrl: validAvatar,
           themeKey,
           coupleId,
+          gender: gender || '',
           updatedAt: new Date().toISOString(),
         },
         { merge: true }
       );
+      if (gender && coupleId) {
+        await updateDoc(doc(db, 'couples', coupleId), {
+          genders: { ...genders, [userId]: gender },
+        }).catch(() => {});
+      }
 
       Alert.alert('Success 💕', 'Profile saved.');
     } catch (error: any) {
@@ -346,6 +367,37 @@ export default function SettingsScreen({
           value={aboutBio}
           onChangeText={setAboutBio}
         />
+      </View>
+
+      {/* Gender */}
+      <View style={[styles.card, { backgroundColor: colors.cardBg, borderColor: colors.border, alignItems: 'stretch' }]}>
+        <Text style={[styles.label, { color: colors.inputText }]}>I am</Text>
+        <Text style={[styles.themeHint, { color: colors.subText }]}>
+          This sets Mwezi Care. A female logs her own periods. A male has no periods and opens Partner View.
+        </Text>
+        <View style={styles.iconRow}>
+          {GENDER_OPTIONS.map((g) => {
+            const active = gender === g.key;
+            return (
+              <TouchableOpacity
+                key={g.key}
+                style={[
+                  styles.iconBtn,
+                  {
+                    borderColor: active ? colors.primary : colors.border,
+                    backgroundColor: active ? colors.primary : colors.background,
+                  },
+                ]}
+                onPress={() => setGender(g.key)}
+              >
+                <Text style={{ color: active ? '#FFF' : colors.inputText, fontWeight: '800', fontSize: 13 }}>
+                  {g.label}
+                </Text>
+                {active && <Check color="#FFF" size={15} />}
+              </TouchableOpacity>
+            );
+          })}
+        </View>
       </View>
 
       {/* Theme Picker */}

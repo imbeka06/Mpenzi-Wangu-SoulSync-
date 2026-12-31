@@ -15,6 +15,7 @@ import { createUserWithEmailAndPassword, signInWithEmailAndPassword } from '@fir
 import { doc, getDoc, setDoc, runTransaction } from 'firebase/firestore';
 import { auth, db } from '../lib/firebase';
 import { useTheme } from '../context/ThemeContext';
+import { Gender, GENDER_OPTIONS } from '../lib/gender';
 
 type Mode = 'login' | 'create' | 'join';
 
@@ -56,6 +57,7 @@ export default function AuthScreen({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
+  const [gender, setGender] = useState<Gender | ''>('');
   const [busy, setBusy] = useState(false);
 
   // Load the couple code from the user profile after login.
@@ -113,11 +115,17 @@ export default function AuthScreen({
       ownerId: uid,
       members: [uid],
       status: 'waiting',
+      genders: gender ? { [uid]: gender } : {},
       createdAt: now,
     });
     await setDoc(
       doc(db, 'users', uid),
-      { email: userCredential.user.email, coupleId: coupleCode, createdAt: now },
+      {
+        email: userCredential.user.email,
+        coupleId: coupleCode,
+        gender: gender || '',
+        createdAt: now,
+      },
       { merge: true }
     );
 
@@ -170,13 +178,19 @@ export default function AuthScreen({
       transaction.update(coupleRef, {
         members: [...members, uid],
         status: 'connected',
+        genders: { ...(data.genders || {}), [uid]: gender || '' },
         connectedAt: new Date().toISOString(),
       });
     });
 
     await setDoc(
       doc(db, 'users', uid),
-      { email: email.trim(), coupleId: cleanCode, updatedAt: new Date().toISOString() },
+      {
+        email: email.trim(),
+        coupleId: cleanCode,
+        gender: gender || '',
+        updatedAt: new Date().toISOString(),
+      },
       { merge: true }
     );
 
@@ -261,6 +275,10 @@ export default function AuthScreen({
     }
     if (mode === 'join' && (!email.trim() || !password || !code.trim())) {
       Alert.alert('Missing Fields', 'Please enter the couple code, email and password.');
+      return;
+    }
+    if (mode !== 'login' && !gender) {
+      Alert.alert('Choose Gender', 'Please choose Male or Female. It sets up Mwezi Care for you.');
       return;
     }
 
@@ -376,6 +394,37 @@ export default function AuthScreen({
             secureTextEntry
           />
 
+          {mode !== 'login' && (
+            <View style={{ marginBottom: 12 }}>
+              <Text style={[styles.genderLabel, { color: colors.inputText }]}>I am</Text>
+              <View style={styles.genderRow}>
+                {GENDER_OPTIONS.map((g) => {
+                  const active = gender === g.key;
+                  return (
+                    <TouchableOpacity
+                      key={g.key}
+                      style={[
+                        styles.genderBtn,
+                        {
+                          backgroundColor: active ? colors.primary : colors.background,
+                          borderColor: active ? colors.primary : colors.border,
+                        },
+                      ]}
+                      onPress={() => setGender(g.key)}
+                    >
+                      <Text style={{ color: active ? '#FFF' : colors.inputText, fontWeight: '800', fontSize: 13 }}>
+                        {g.label}
+                      </Text>
+                      <Text style={{ color: active ? '#FFF' : colors.subText, fontSize: 9, textAlign: 'center', marginTop: 2 }}>
+                        {g.key === 'female' ? 'Logs periods' : 'Partner View only'}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+          )}
+
           <Text style={[styles.hint, { color: colors.subText }]}>
             {mode === 'create'
               ? 'You get a private code after sign up. Share it with your partner to join.'
@@ -457,4 +506,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   devButtonText: { fontSize: 12, fontWeight: '700' },
+  genderLabel: { fontSize: 12, fontWeight: '800', marginBottom: 6 },
+  genderRow: { flexDirection: 'row', gap: 8 },
+  genderBtn: { flex: 1, paddingVertical: 10, paddingHorizontal: 8, borderRadius: 12, borderWidth: 2, alignItems: 'center' },
 });
