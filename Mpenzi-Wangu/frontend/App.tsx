@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, AppState } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { Home, MessageCircle, Music, Calendar, PenTool, Settings } from 'lucide-react-native';
 import { onAuthStateChanged, signOut } from '@firebase/auth';
@@ -18,6 +18,8 @@ import SweetNotesScreen from './src/screens/SweetNotesScreen';
 import GalleryScreen from './src/screens/GalleryScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
 import CallOverlay, { ActiveCallInfo } from './src/components/CallOverlay';
+import LockScreen from './src/components/LockScreen';
+import { getLockConfig, LockConfig } from './src/lib/appLock';
 import { registerPushToken, setupNotifications } from './src/lib/notifications';
 
 type Tab = 'home' | 'chat' | 'cycle' | 'sweetNotes' | 'gallery' | 'music' | 'sos' | 'settings';
@@ -31,6 +33,30 @@ function MainApp() {
   const [callOpen, setCallOpen] = useState(false);
   const [callType, setCallType] = useState<'Voice' | 'Video'>('Voice');
   const [incoming, setIncoming] = useState<ActiveCallInfo | null>(null);
+  const [lockConfig, setLockConfig] = useState<LockConfig>({ mode: 'off', passwordHash: '', salt: '' });
+  const [locked, setLocked] = useState(false);
+  const [lockReady, setLockReady] = useState(false);
+
+  // Read the phone's app lock on start. If it is on, show the lock screen first.
+  useEffect(() => {
+    (async () => {
+      const config = await getLockConfig();
+      setLockConfig(config);
+      setLocked(config.mode !== 'off');
+      setLockReady(true);
+    })();
+  }, []);
+
+  // Lock again when the app goes to the background.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', async (next) => {
+      if (next === 'active') return;
+      const config = await getLockConfig();
+      setLockConfig(config);
+      if (config.mode !== 'off' && auth.currentUser) setLocked(true);
+    });
+    return () => sub.remove();
+  }, []);
 
   // Restore the saved login and read the couple space from the user profile.
   useEffect(() => {
@@ -123,6 +149,7 @@ function MainApp() {
     } catch {}
     setSession(null);
     setActiveTab('home');
+    setLocked(false);
   };
 
   if (checking) {
@@ -134,7 +161,35 @@ function MainApp() {
   }
 
   if (!session) {
-    return <AuthScreen onLoginSuccess={(userId, coupleId) => setSession({ userId, coupleId })} />;
+    return (
+      <AuthScreen
+        onLoginSuccess={(userId, coupleId) => {
+          // A fresh login has just checked the account password, so do not lock now.
+          setLocked(false);
+          setSession({ userId, coupleId });
+        }}
+      />
+    );
+  }
+
+  if (!lockReady) {
+    return (
+      <View style={[styles.loading, { backgroundColor: colors.background }]}>
+        <ActivityIndicator color={colors.primary} />
+      </View>
+    );
+  }
+
+  if (locked) {
+    return (
+      <View style={[{ flex: 1, paddingTop: insets.top }, { backgroundColor: colors.background }]}>
+        <LockScreen
+          config={lockConfig}
+          onUnlocked={() => setLocked(false)}
+          onLogout={handleLogout}
+        />
+      </View>
+    );
   }
 
   const renderScreen = () => {

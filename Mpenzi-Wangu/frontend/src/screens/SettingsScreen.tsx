@@ -10,7 +10,7 @@ import {
   Alert,
   ActivityIndicator,
 } from 'react-native';
-import { Camera, Save, Check, LogOut, Users, UserMinus, EyeOff, User } from 'lucide-react-native';
+import { Camera, Save, Check, LogOut, Users, UserMinus, EyeOff, User, Lock, Fingerprint } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { doc, getDoc, setDoc, updateDoc, onSnapshot } from 'firebase/firestore';
 import { db } from '../lib/firebase';
@@ -18,6 +18,14 @@ import { useTheme, ThemeKey, THEMES } from '../context/ThemeContext';
 import { getAppIconName, isIconSwitchAvailable, setAppIcon } from '../lib/appIcon';
 import { Gender, GENDER_OPTIONS, genderOf } from '../lib/gender';
 import { DEV_SPACES, DevPersona, openDevPersona } from '../lib/devSpaces';
+import {
+  LockMode,
+  getLockConfig,
+  isBiometricAvailable,
+  setLockOff,
+  setBiometricLock,
+  setPasswordLock,
+} from '../lib/appLock';
 
 export default function SettingsScreen({
   userId,
@@ -49,6 +57,12 @@ export default function SettingsScreen({
   const [iconName, setIconName] = useState<string | null>(null);
   const [iconBusy, setIconBusy] = useState(false);
   const [iconAvailable, setIconAvailable] = useState(false);
+  const [lockMode, setLockMode] = useState<LockMode>('off');
+  const [bioAvailable, setBioAvailable] = useState(false);
+  const [showPasswordSetup, setShowPasswordSetup] = useState(false);
+  const [lockPassword, setLockPassword] = useState('');
+  const [lockConfirm, setLockConfirm] = useState('');
+  const [lockBusy, setLockBusy] = useState(false);
 
   const themeOptions: { key: ThemeKey; name: string; color: string; darkText?: boolean }[] = [
     { key: 'system', name: 'System Default 📱', color: '#E5E7EB', darkText: true },
@@ -128,6 +142,74 @@ export default function SettingsScreen({
     setIconAvailable(isIconSwitchAvailable());
     setIconName(getAppIconName());
   }, []);
+
+  useEffect(() => {
+    getLockConfig()
+      .then((c) => setLockMode(c.mode))
+      .catch(() => {});
+    isBiometricAvailable()
+      .then(setBioAvailable)
+      .catch(() => {});
+  }, []);
+
+  const handleLockOff = async () => {
+    setLockBusy(true);
+    try {
+      await setLockOff();
+      setLockMode('off');
+      setShowPasswordSetup(false);
+      Alert.alert('App Lock Off', 'The app will open as usual now.');
+    } catch (e: any) {
+      Alert.alert('Lock Error', e?.message || 'Could not change the lock.');
+    } finally {
+      setLockBusy(false);
+    }
+  };
+
+  const handleLockBiometric = async () => {
+    if (!bioAvailable) {
+      Alert.alert(
+        'Fingerprint Not Set Up',
+        'This phone has no fingerprint or face set up. Set it in the phone settings first, or use an app password.'
+      );
+      return;
+    }
+    setLockBusy(true);
+    try {
+      await setBiometricLock();
+      setLockMode('biometric');
+      setShowPasswordSetup(false);
+      Alert.alert('Fingerprint Lock On', 'The app will ask for your fingerprint or face when you open it.');
+    } catch (e: any) {
+      Alert.alert('Lock Error', e?.message || 'Could not turn on fingerprint lock.');
+    } finally {
+      setLockBusy(false);
+    }
+  };
+
+  const handleLockPassword = async () => {
+    if (lockPassword.length < 4) {
+      Alert.alert('Password Too Short', 'Use at least 4 characters for the app password.');
+      return;
+    }
+    if (lockPassword !== lockConfirm) {
+      Alert.alert('Passwords Do Not Match', 'Type the same app password in both boxes.');
+      return;
+    }
+    setLockBusy(true);
+    try {
+      await setPasswordLock(lockPassword);
+      setLockMode('password');
+      setLockPassword('');
+      setLockConfirm('');
+      setShowPasswordSetup(false);
+      Alert.alert('Password Lock On', 'The app will ask for this app password when you open it.');
+    } catch (e: any) {
+      Alert.alert('Lock Error', e?.message || 'Could not set the app password.');
+    } finally {
+      setLockBusy(false);
+    }
+  };
 
   const chooseIcon = async (name: 'Notes' | null) => {
     if (!isIconSwitchAvailable()) {
@@ -504,6 +586,109 @@ export default function SettingsScreen({
             );
           })}
         </View>
+      </View>
+
+      {/* App lock: fingerprint or app password on this phone */}
+      <View style={[styles.card, { backgroundColor: colors.cardBg, borderColor: colors.border, alignItems: 'stretch' }]}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <Lock color={colors.primary} size={18} />
+          <Text style={{ color: colors.inputText, fontWeight: '800', fontSize: 15 }}>App Lock (this phone)</Text>
+        </View>
+        <Text style={[styles.themeHint, { color: colors.subText, marginTop: 8 }]}>
+          Turn security on to ask for your fingerprint or face, or an app password, when you open the app. Turn it off to open the app as usual.
+        </Text>
+        <Text style={[styles.themeHint, { color: colors.subText }]}>
+          {lockMode === 'off'
+            ? 'Current: Off — opens as usual'
+            : lockMode === 'biometric'
+            ? 'Current: On — fingerprint / face'
+            : 'Current: On — app password'}
+        </Text>
+        <View style={styles.iconRow}>
+          <TouchableOpacity
+            style={[
+              styles.iconBtn,
+              { borderColor: lockMode === 'off' ? colors.primary : colors.border, backgroundColor: colors.background },
+            ]}
+            onPress={handleLockOff}
+            disabled={lockBusy}
+          >
+            <Text style={{ color: colors.inputText, fontWeight: '800', fontSize: 12 }}>Off</Text>
+            {lockMode === 'off' && <Check color={colors.primary} size={15} />}
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[
+              styles.iconBtn,
+              { borderColor: lockMode === 'biometric' ? colors.primary : colors.border, backgroundColor: colors.background },
+            ]}
+            onPress={handleLockBiometric}
+            disabled={lockBusy}
+          >
+            <Fingerprint color={lockMode === 'biometric' ? colors.primary : colors.inputText} size={15} />
+            <Text style={{ color: colors.inputText, fontWeight: '800', fontSize: 12 }}>Fingerprint</Text>
+            {lockMode === 'biometric' && <Check color={colors.primary} size={15} />}
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[
+              styles.iconBtn,
+              { borderColor: lockMode === 'password' ? colors.primary : colors.border, backgroundColor: colors.background },
+            ]}
+            onPress={() => setShowPasswordSetup(true)}
+            disabled={lockBusy}
+          >
+            <Text style={{ color: colors.inputText, fontWeight: '800', fontSize: 12 }}>Password</Text>
+            {lockMode === 'password' && <Check color={colors.primary} size={15} />}
+          </TouchableOpacity>
+        </View>
+        {!bioAvailable && (
+          <Text style={[styles.themeHint, { color: colors.subText, marginTop: 8 }]}>
+            No fingerprint or face is set up on this phone. Use an app password, or set up fingerprint in phone settings.
+          </Text>
+        )}
+        {(showPasswordSetup || lockMode === 'password') && (
+          <View style={{ marginTop: 10 }}>
+            <Text style={[styles.themeHint, { color: colors.subText }]}>
+              {lockMode === 'password'
+                ? 'Type a new app password below to change it.'
+                : 'Choose an app password for this phone. It is not your email password.'}
+            </Text>
+            <TextInput
+              style={[
+                styles.input,
+                { backgroundColor: colors.background, borderColor: colors.border, color: colors.inputText },
+              ]}
+              placeholder="App password (min 4 characters)"
+              placeholderTextColor={colors.subText}
+              value={lockPassword}
+              onChangeText={setLockPassword}
+              secureTextEntry
+              autoCapitalize="none"
+            />
+            <TextInput
+              style={[
+                styles.input,
+                { backgroundColor: colors.background, borderColor: colors.border, color: colors.inputText },
+              ]}
+              placeholder="Repeat app password"
+              placeholderTextColor={colors.subText}
+              value={lockConfirm}
+              onChangeText={setLockConfirm}
+              secureTextEntry
+              autoCapitalize="none"
+            />
+            <TouchableOpacity
+              style={[styles.saveBtn, { backgroundColor: colors.primary }, lockBusy && { opacity: 0.7 }]}
+              onPress={handleLockPassword}
+              disabled={lockBusy}
+            >
+              {lockBusy ? (
+                <ActivityIndicator color="#FFF" />
+              ) : (
+                <Text style={styles.saveBtnText}>Save Password Lock</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        )}
       </View>
 
       {/* Disguised app icon */}
