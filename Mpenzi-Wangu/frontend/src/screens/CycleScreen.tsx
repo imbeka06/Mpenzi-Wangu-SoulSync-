@@ -40,6 +40,7 @@ import {
   useAudioRecorder,
   useAudioRecorderState,
   RecordingPresets,
+  type RecordingOptions,
   requestRecordingPermissionsAsync,
   setAudioModeAsync,
   createAudioPlayer,
@@ -89,6 +90,32 @@ const NOT_SAY_SW = [
 ];
 
 const emptyLog = (date: string): Mw.DayLog => ({ date, symptoms: [] });
+
+// Low bit rate mono voice notes. At 32 kbps a 2 minute clip is about 0.5 MB,
+// so it stays under the 1 MB Firestore document limit.
+const VOICE_MAX_B64 = 800000;
+const VOICE_MAX_SECONDS = 120;
+const VOICE_RECORDING_OPTIONS: RecordingOptions = {
+  extension: '.m4a',
+  sampleRate: 44100,
+  numberOfChannels: 1,
+  bitRate: 32000,
+  android: {
+    extension: '.m4a',
+    outputFormat: 'mpeg4',
+    audioEncoder: 'aac',
+  },
+  ios: {
+    extension: '.m4a',
+    outputFormat: 'aac ',
+    audioQuality: 64,
+  },
+  web: {
+    mimeType: 'audio/webm',
+    bitsPerSecond: 32000,
+  },
+};
+const VOICE_LIMIT_HINT = 'up to about 2 minutes';
 
 // Decode a base64 voice note into bytes so it can play from a temp file.
 const B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
@@ -165,9 +192,10 @@ export default function CycleScreen({
   const [safeTaps, setSafeTaps] = useState(0);
 
   // Voice notes: record with the phone microphone, keep short clips only.
-  const audioRecorder = useAudioRecorder(RecordingPresets.LOW_QUALITY);
+  const audioRecorder = useAudioRecorder(VOICE_RECORDING_OPTIONS);
   const recorderState = useAudioRecorderState(audioRecorder, 250);
   const playerRef = useRef<any>(null);
+  const voiceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     AsyncStorage.getItem(PIN_KEY)
@@ -503,6 +531,11 @@ export default function CycleScreen({
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
       await audioRecorder.prepareToRecordAsync();
       audioRecorder.record();
+      if (voiceTimerRef.current) clearTimeout(voiceTimerRef.current);
+      voiceTimerRef.current = setTimeout(() => {
+        // Auto stop at the limit so the note can always be saved.
+        stopVoiceNote();
+      }, VOICE_MAX_SECONDS * 1000);
     } catch (e: any) {
       Alert.alert('Record Error', e?.message || 'Could not start recording.');
     }
@@ -510,14 +543,18 @@ export default function CycleScreen({
 
   const stopVoiceNote = async () => {
     try {
+      if (voiceTimerRef.current) {
+        clearTimeout(voiceTimerRef.current);
+        voiceTimerRef.current = null;
+      }
       await audioRecorder.stop();
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
       const uri = audioRecorder.uri;
       if (!uri) throw new Error('No recording file.');
       const file = new File(uri);
       const base64 = await file.base64();
-      if (base64.length > 600000) {
-        Alert.alert('Voice note too long', 'Keep it under about 25 seconds so it can be saved.');
+      if (base64.length > VOICE_MAX_B64) {
+        Alert.alert('Voice note too long', 'Keep it under about 2 minutes so it can be saved.');
         return;
       }
       const rawExt = uri.split('.').pop()?.toLowerCase() || 'm4a';
@@ -1992,8 +2029,8 @@ export default function CycleScreen({
                       {recorderState.isRecording
                         ? `${lang === 'sw' ? 'Simamisha' : 'Stop recording'} (${Math.round((recorderState.durationMillis || 0) / 1000)}s)`
                         : lang === 'sw'
-                        ? 'Rekodi sauti (chini ya sekunde 25)'
-                        : 'Record voice note (under 25 seconds)'}
+                        ? 'Rekodi sauti (hadi dakika 2)'
+                        : 'Record voice note (up to 2 minutes)'}
                     </Text>
                   </TouchableOpacity>
                 )}

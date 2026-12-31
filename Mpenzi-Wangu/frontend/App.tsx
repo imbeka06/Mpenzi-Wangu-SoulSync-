@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { SafeAreaView, View, Text, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { Home, MessageCircle, Music, PenTool, AlertCircle, Settings, LogOut } from 'lucide-react-native';
+import { Home, MessageCircle, Music, Calendar, Settings } from 'lucide-react-native';
 import { onAuthStateChanged, signOut } from '@firebase/auth';
 import { doc, getDoc, onSnapshot } from 'firebase/firestore';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { auth, db } from './src/lib/firebase';
 import { ThemeProvider, useTheme } from './src/context/ThemeContext';
@@ -16,17 +17,19 @@ import SosScreen from './src/screens/SosScreen';
 import SweetNotesScreen from './src/screens/SweetNotesScreen';
 import GalleryScreen from './src/screens/GalleryScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
-import CallOverlay from './src/components/CallOverlay';
+import CallOverlay, { ActiveCallInfo } from './src/components/CallOverlay';
 
 type Tab = 'home' | 'chat' | 'cycle' | 'sweetNotes' | 'gallery' | 'music' | 'sos' | 'settings';
 
 function MainApp() {
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
   const [session, setSession] = useState<{ userId: string; coupleId: string } | null>(null);
   const [checking, setChecking] = useState(true);
   const [activeTab, setActiveTab] = useState<Tab>('home');
   const [callOpen, setCallOpen] = useState(false);
   const [callType, setCallType] = useState<'Voice' | 'Video'>('Voice');
+  const [incoming, setIncoming] = useState<ActiveCallInfo | null>(null);
 
   // Restore the saved login and read the couple space from the user profile.
   useEffect(() => {
@@ -58,6 +61,46 @@ function MainApp() {
         if (!snap.exists() || !members.includes(session.userId)) {
           setSession(null);
           setActiveTab('home');
+        }
+      },
+      () => {}
+    );
+    return unsub;
+  }, [session?.coupleId, session?.userId]);
+
+  // Watch the call document so the partner's phone shows the incoming call card.
+  useEffect(() => {
+    if (!session) {
+      setIncoming(null);
+      return;
+    }
+    const callRef = doc(db, 'couples', session.coupleId, 'activeCall', 'session');
+    const unsub = onSnapshot(
+      callRef,
+      (snap) => {
+        if (!snap.exists()) {
+          setIncoming(null);
+          return;
+        }
+        const data: any = snap.data();
+        if (data.status === 'ended') {
+          setIncoming(null);
+          return;
+        }
+        if (data.callerId && data.callerId !== session.userId) {
+          if (data.status === 'ringing') {
+            setIncoming((prev) =>
+              prev && prev.callId === data.callId
+                ? prev
+                : {
+                    callType: data.callType === 'Video' ? 'Video' : 'Voice',
+                    callerId: data.callerId,
+                    callerName: data.callerName || 'Your Mpenzi',
+                    callId: data.callId || '',
+                  }
+            );
+          }
+          // Keep the card open while the call is accepted on this phone.
         }
       },
       () => {}
@@ -133,16 +176,23 @@ function MainApp() {
     }
   };
 
-  const tabs: { key: Tab; label: string; Icon: any; danger?: boolean }[] = [
+  const tabs: { key: Tab; label: string; Icon: any }[] = [
     { key: 'home', label: 'Home', Icon: Home },
     { key: 'chat', label: 'Talk', Icon: MessageCircle },
     { key: 'music', label: 'Music', Icon: Music },
-    { key: 'sweetNotes', label: 'Notes', Icon: PenTool },
-    { key: 'sos', label: 'SOS', Icon: AlertCircle, danger: true },
+    { key: 'cycle', label: 'Mwezi', Icon: Calendar },
+    { key: 'settings', label: 'Settings', Icon: Settings },
   ];
 
+  const callVisible = callOpen || !!incoming;
+
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
+    <View
+      style={[
+        styles.container,
+        { backgroundColor: colors.background, paddingTop: insets.top },
+      ]}
+    >
       <StatusBar style="auto" />
 
       <View style={[styles.header, { backgroundColor: colors.background, borderColor: colors.border }]}>
@@ -150,28 +200,29 @@ function MainApp() {
           <Text style={[styles.appName, { color: colors.headerText }]}>Mpenzi-Wangu</Text>
           <Text style={[styles.coupleTag, { color: colors.subText }]}>Couple code: {session.coupleId}</Text>
         </TouchableOpacity>
-        <View style={styles.headerActions}>
-          <TouchableOpacity onPress={() => setActiveTab('settings')} style={styles.iconBtn}>
-            <Settings color={colors.subText} size={20} />
-          </TouchableOpacity>
-          <TouchableOpacity onPress={handleLogout} style={styles.iconBtn}>
-            <LogOut color={colors.subText} size={20} />
-          </TouchableOpacity>
-        </View>
       </View>
 
       <View style={{ flex: 1 }}>{renderScreen()}</View>
 
-      <View style={[styles.tabBar, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
-        {tabs.map(({ key, label, Icon, danger }) => {
+      <View
+        style={[
+          styles.tabBar,
+          {
+            backgroundColor: colors.cardBg,
+            borderColor: colors.border,
+            paddingBottom: Math.max(insets.bottom, 8),
+          },
+        ]}
+      >
+        {tabs.map(({ key, label, Icon }) => {
           const active = activeTab === key;
-          const tint = danger
-            ? active ? '#E53E3E' : colors.subText
-            : active ? colors.primary : colors.subText;
+          const tint = active ? colors.primary : colors.subText;
           return (
             <TouchableOpacity key={key} style={styles.tabItem} onPress={() => setActiveTab(key)}>
-              <Icon color={tint} size={21} />
-              <Text style={[styles.tabLabel, { color: tint, fontWeight: active ? '800' : '600' }]}>{label}</Text>
+              <Icon color={tint} size={22} />
+              <Text style={[styles.tabLabel, { color: tint, fontWeight: active ? '800' : '600' }]}>
+                {label}
+              </Text>
             </TouchableOpacity>
           );
         })}
@@ -180,19 +231,26 @@ function MainApp() {
       <CallOverlay
         coupleId={session.coupleId}
         userId={session.userId}
-        isOpen={callOpen}
-        callType={callType}
-        onClose={() => setCallOpen(false)}
+        isOpen={callVisible}
+        callType={incoming ? incoming.callType : callType}
+        isIncoming={!!incoming}
+        callerName={incoming?.callerName}
+        onClose={() => {
+          setCallOpen(false);
+          setIncoming(null);
+        }}
       />
-    </SafeAreaView>
+    </View>
   );
 }
 
 export default function App() {
   return (
-    <ThemeProvider>
-      <MainApp />
-    </ThemeProvider>
+    <SafeAreaProvider>
+      <ThemeProvider>
+        <MainApp />
+      </ThemeProvider>
+    </SafeAreaProvider>
   );
 }
 
@@ -204,20 +262,18 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: 16,
-    paddingVertical: 10,
+    paddingVertical: 8,
     borderBottomWidth: 1,
   },
   brandBox: { flex: 1 },
   appName: { fontSize: 18, fontWeight: '800' },
   coupleTag: { fontSize: 11, fontWeight: '600', marginTop: 1 },
-  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  iconBtn: { padding: 8 },
   tabBar: {
     flexDirection: 'row',
     justifyContent: 'space-around',
-    paddingVertical: 8,
+    paddingTop: 8,
     borderTopWidth: 1,
   },
-  tabItem: { alignItems: 'center', flex: 1 },
+  tabItem: { alignItems: 'center', flex: 1, paddingVertical: 2 },
   tabLabel: { fontSize: 10, marginTop: 2 },
 });

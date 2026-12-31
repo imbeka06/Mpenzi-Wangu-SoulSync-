@@ -8,7 +8,11 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
-      "userInterfaceStyle": "automatic"
+      "userInterfaceStyle": "automatic",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Mpenzi-Wangu uses the camera for video calls.",
+        "NSMicrophoneUsageDescription": "Mpenzi-Wangu uses the microphone for calls and voice notes."
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -19,7 +23,8 @@
       },
       "predictiveBackGestureEnabled": false,
       "userInterfaceStyle": "automatic",
-      "package": "com.imbeka.MpenziWangu"
+      "package": "com.imbeka.MpenziWangu",
+      "permissions": ["CAMERA", "RECORD_AUDIO", "MODIFY_AUDIO_SETTINGS"]
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -33,7 +38,20 @@
       "expo-status-bar",
       "expo-audio",
       "expo-asset",
-      "expo-sharing"
+      "expo-sharing",
+      [
+        "expo-alternate-app-icons",
+        [
+          {
+            "name": "Notes",
+            "ios": "./assets/icon-notes.png",
+            "android": {
+              "foregroundImage": "./assets/icon-notes-foreground.png",
+              "backgroundColor": "#FEFBED"
+            }
+          }
+        ]
+      ]
     ]
   }
 }

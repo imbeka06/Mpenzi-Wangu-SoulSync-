@@ -10,11 +10,12 @@ import {
   Alert,
   ActivityIndicator,
 } from 'react-native';
-import { Camera, Save, Check, LogOut, Users, UserMinus } from 'lucide-react-native';
+import { Camera, Save, Check, LogOut, Users, UserMinus, EyeOff } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { doc, getDoc, setDoc, updateDoc, onSnapshot } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useTheme, ThemeKey, THEMES } from '../context/ThemeContext';
+import { getAppIconName, isIconSwitchAvailable, setAppIcon } from '../lib/appIcon';
 
 export default function SettingsScreen({
   userId,
@@ -36,6 +37,9 @@ export default function SettingsScreen({
   const [members, setMembers] = useState<string[]>([]);
   const [spaceStatus, setSpaceStatus] = useState('');
   const [spaceBusy, setSpaceBusy] = useState(false);
+  const [iconName, setIconName] = useState<string | null>(null);
+  const [iconBusy, setIconBusy] = useState(false);
+  const [iconAvailable, setIconAvailable] = useState(false);
 
   const themeOptions: { key: ThemeKey; name: string; color: string; darkText?: boolean }[] = [
     { key: 'system', name: 'System Default 📱', color: '#E5E7EB', darkText: true },
@@ -91,6 +95,36 @@ export default function SettingsScreen({
   }, [coupleId]);
 
   const partnerId = members.find((m) => m !== userId) || '';
+
+  useEffect(() => {
+    setIconAvailable(isIconSwitchAvailable());
+    setIconName(getAppIconName());
+  }, []);
+
+  const chooseIcon = async (name: 'Notes' | null) => {
+    if (!isIconSwitchAvailable()) {
+      Alert.alert(
+        'Installed app only',
+        'Changing the app icon needs the installed app build. It does not work in Expo Go. Build the app with a native build, then try again.'
+      );
+      return;
+    }
+    setIconBusy(true);
+    try {
+      await setAppIcon(name);
+      setIconName(getAppIconName());
+      Alert.alert(
+        'App icon changed',
+        name === 'Notes'
+          ? 'The app now looks like a simple Notes app on your home screen.'
+          : 'The app uses its normal icon again.'
+      );
+    } catch (error: any) {
+      Alert.alert('Icon Error', error?.message || 'Could not change the app icon.');
+    } finally {
+      setIconBusy(false);
+    }
+  };
 
   const pickImage = async () => {
     const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -341,6 +375,46 @@ export default function SettingsScreen({
         </View>
       </View>
 
+      {/* Disguised app icon */}
+      <View style={[styles.card, { backgroundColor: colors.cardBg, borderColor: colors.border, alignItems: 'stretch' }]}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <EyeOff color={colors.primary} size={18} />
+          <Text style={{ color: colors.inputText, fontWeight: '800', fontSize: 15 }}>Disguised app icon</Text>
+        </View>
+        <Text style={[styles.themeHint, { color: colors.subText, marginTop: 8 }]}>
+          Change the icon on your home screen to a plain "Notes" icon, so the app is private in public.
+        </Text>
+        <Text style={[styles.themeHint, { color: colors.subText }]}>
+          {iconAvailable
+            ? `Current icon: ${iconName || 'Default'}`
+            : 'Needs the installed native build. It does not work in Expo Go.'}
+        </Text>
+        <View style={styles.iconRow}>
+          <TouchableOpacity
+            style={[
+              styles.iconBtn,
+              { borderColor: !iconName ? colors.primary : colors.border, backgroundColor: colors.background },
+            ]}
+            onPress={() => chooseIcon(null)}
+            disabled={iconBusy}
+          >
+            <Text style={{ color: colors.inputText, fontWeight: '800', fontSize: 12 }}>Default</Text>
+            {!iconName && <Check color={colors.primary} size={15} />}
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[
+              styles.iconBtn,
+              { borderColor: iconName === 'Notes' ? colors.primary : colors.border, backgroundColor: colors.background },
+            ]}
+            onPress={() => chooseIcon('Notes')}
+            disabled={iconBusy}
+          >
+            <Text style={{ color: colors.inputText, fontWeight: '800', fontSize: 12 }}>Notes (discreet)</Text>
+            {iconName === 'Notes' && <Check color={colors.primary} size={15} />}
+          </TouchableOpacity>
+        </View>
+      </View>
+
       {/* Save Button */}
       <TouchableOpacity
         style={[styles.saveBtn, { backgroundColor: colors.primary }]}
@@ -434,4 +508,15 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   dangerBtnText: { color: '#E53E3E', fontWeight: '800', fontSize: 13 },
+  iconRow: { flexDirection: 'row', gap: 8, marginTop: 4 },
+  iconBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 12,
+    borderRadius: 12,
+    borderWidth: 2,
+  },
 });
