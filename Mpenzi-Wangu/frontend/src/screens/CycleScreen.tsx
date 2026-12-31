@@ -652,6 +652,11 @@ export default function CycleScreen({
     if (!coupleId || !userId) return;
     const current = logFor(date);
     const next: Mw.DayLog = { ...current, ...patch, date };
+    // Firestore rejects undefined values, so drop them before writing.
+    const cleaned: any = {};
+    for (const [k, v] of Object.entries(next)) {
+      if (v !== undefined && v !== null) cleaned[k] = v;
+    }
     const docId = `${userId}__${date}`;
     setRawLogs((prev) => ({
       ...prev,
@@ -660,7 +665,7 @@ export default function CycleScreen({
     try {
       await setDoc(
         doc(db, 'couples', coupleId, 'mweziLogs', docId),
-        { ...next, ownerId: userId, updatedAt: new Date().toISOString() },
+        { ...cleaned, ownerId: userId, updatedAt: new Date().toISOString() },
         { merge: true }
       );
     } catch (e: any) {

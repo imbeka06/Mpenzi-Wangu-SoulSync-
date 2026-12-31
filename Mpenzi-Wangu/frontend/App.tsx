@@ -216,7 +216,14 @@ function MainApp() {
         </TouchableOpacity>
       </View>
 
-      <View style={{ flex: 1 }}>{renderScreen()}</View>
+      <View style={{ flex: 1 }}>
+        <View style={[{ flex: 1 }, activeTab !== 'home' && { display: 'none' }] }>
+          <HomeScreen coupleId={session.coupleId} onNavigate={(screen: any) => setActiveTab(screen)} />
+        </View>
+        {activeTab !== 'home' && (
+          <View style={{ flex: 1 }}>{renderScreen()}</View>
+        )}
+      </View>
 
       <View
         style={[

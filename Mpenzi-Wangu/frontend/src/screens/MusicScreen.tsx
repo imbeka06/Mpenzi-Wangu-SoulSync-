@@ -38,7 +38,7 @@ import {
   setAudioModeAsync,
 } from 'expo-audio';
 import { File } from 'expo-file-system';
-import { doc, onSnapshot, setDoc, collection, addDoc, query, orderBy, serverTimestamp } from 'firebase/firestore';
+import { doc, onSnapshot, setDoc, collection, addDoc, query, orderBy, serverTimestamp, deleteDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useTheme } from '../context/ThemeContext';
 
@@ -96,6 +96,7 @@ export default function MusicScreen({
 
   // Dedicated Wall States & Active Tab
   const [wallTab, setWallTab] = useState<'youtube' | 'spotify'>('youtube');
+  const [wallPlayingId, setWallPlayingId] = useState<string | null>(null);
   const [wallSongs, setWallSongs] = useState<any[]>([]);
   
   // Dedicated Wall Add Song Form Inputs
@@ -262,6 +263,25 @@ export default function MusicScreen({
   };
 
   // Save New Song to Dedicated Songs Wall Subcollection
+  const handleDeleteWallSong = async (song: any) => {
+    if (!coupleId || !song?.id) return;
+    Alert.alert('Delete song?', `Remove "${song.title}" from the wall?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await deleteDoc(doc(db, 'couples', coupleId, 'musicWall', song.id));
+            if (wallPlayingId === song.id) setWallPlayingId(null);
+          } catch (e: any) {
+            Alert.alert('Delete Error', e?.message || 'Could not delete this song.');
+          }
+        },
+      },
+    ]);
+  };
+
   const handleAddWallSong = async () => {
     if (!wallSongTitle.trim() || !wallSongUrl.trim()) {
       Alert.alert('Missing Info', 'Please enter a song title and link.');
@@ -645,51 +665,46 @@ export default function MusicScreen({
           {/* Song List */}
           {wallSongs
             .filter((s) => s.type === wallTab)
-            .map((song) => (
-              <TouchableOpacity
-                key={song.id}
-                style={[styles.songCard, { backgroundColor: colors.cardBg, borderColor: colors.border }]}
-                onPress={() => {
-                  if (song.type === 'spotify') {
-                    setSpotifyTrackId(song.trackId || '0KH3p7X1E3k4m4s3');
-                    setJamSource('spotify');
-                  } else {
-                    setYoutubeVideoId(song.videoId || 'mFBJtuQ1Llc');
-                    setJamSource('youtube');
-                  }
-                  setSongTitle(song.title);
-                  setDedicationNote(song.note);
-                  setActiveTab('jamRoom');
-                  setIsPlaying(true);
-                  if (coupleId) {
-                    setDoc(
-                      doc(db, 'couples', coupleId, 'musicRoom', 'session'),
-                      {
-                        youtubeVideoId: song.videoId || 'mFBJtuQ1Llc',
-                        spotifyTrackId: song.trackId || '0KH3p7X1E3k4m4s3',
-                        jamSource: song.type === 'spotify' ? 'spotify' : 'youtube',
-                        songTitle: song.title,
-                        dedicationNote: song.note,
-                        isPlaying: true,
-                        updatedAt: new Date().toISOString(),
-                      },
-                      { merge: true }
-                    ).catch(() => {});
-                  }
-                }}
-              >
-                {song.type === 'spotify' ? (
-                  <Music color="#1DB954" size={22} />
-                ) : (
-                  <Heart color={colors.primary} size={22} fill={colors.primary} />
-                )}
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.songTitleText, { color: colors.inputText }]}>{song.title}</Text>
-                  <Text style={[styles.songNoteText, { color: colors.subText }]}>"{song.note}"</Text>
+            .map((song) => {
+              const playing = wallPlayingId === song.id;
+              return (
+                <View key={song.id} style={[styles.songCard, { backgroundColor: colors.cardBg, borderColor: colors.border, flexDirection: 'column' }]}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, width: '100%' }}>
+                    {song.type === 'spotify' ? (
+                      <Music color="#1DB954" size={22} />
+                    ) : (
+                      <Heart color={colors.primary} size={22} fill={colors.primary} />
+                    )}
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.songTitleText, { color: colors.inputText }]}>{song.title}</Text>
+                      <Text style={[styles.songNoteText, { color: colors.subText }]}>"{song.note}"</Text>
+                    </View>
+                    <TouchableOpacity onPress={() => setWallPlayingId(playing ? null : song.id)}>
+                      {playing ? <Pause color={colors.primary} size={18} /> : <Play color={colors.primary} size={18} />}
+                    </TouchableOpacity>
+                    <TouchableOpacity onPress={() => handleDeleteWallSong(song)}>
+                      <Trash2 color="#E53E3E" size={18} />
+                    </TouchableOpacity>
+                  </View>
+                  {playing && (
+                    <View style={{ width: '100%', marginTop: 10 }}>
+                      {song.type === 'spotify' ? (
+                        <WebView
+                          style={{ height: 152, borderRadius: 12 }}
+                          source={{
+                            uri: `https://open.spotify.com/embed/track/${song.trackId || '0KH3p7X1E3k4m4s3'}?utm_source=generator&theme=0&autoplay=1`,
+                          }}
+                          allowsInlineMediaPlayback={true}
+                          mediaPlaybackRequiresUserAction={false}
+                        />
+                      ) : (
+                        <YoutubePlayer height={180} play={true} videoId={song.videoId || 'mFBJtuQ1Llc'} />
+                      )}
+                    </View>
+                  )}
                 </View>
-                <Play color={colors.primary} size={18} />
-              </TouchableOpacity>
-            ))}
+              );
+            })}
         </View>
       )}
 

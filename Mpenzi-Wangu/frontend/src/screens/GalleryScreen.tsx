@@ -51,6 +51,7 @@ export default function GalleryScreen({
 
   // Firestore Photos Array
   const [photos, setPhotos] = useState<any[]>([]);
+  const [pendingPhotos, setPendingPhotos] = useState<any[]>([]);
 
   // Modals State
   const [showAddModal, setShowAddModal] = useState(false);
@@ -63,6 +64,8 @@ export default function GalleryScreen({
 
   // Collage Maker Selected Images Array
   const [selectedForCollage, setSelectedForCollage] = useState<string[]>([]);
+  const pendingIds = new Set(pendingPhotos.map((p) => p.id));
+  const galleryPhotos = [...pendingPhotos, ...photos.filter((p) => !pendingIds.has(p.id))];
 
   // Real-time Firestore Listener for Gallery Photos
   useEffect(() => {
@@ -77,6 +80,12 @@ export default function GalleryScreen({
         ...docSnap.data(),
       }));
       setPhotos(fetchedPhotos);
+      // Remove optimistic entries that have now arrived from Firestore.
+      setPendingPhotos((prev) =>
+        prev.filter(
+          (p) => !fetchedPhotos.some((f: any) => f.imageUrl === p.imageUrl && f.title === p.title)
+        )
+      );
     });
 
     return () => unsubscribe();
@@ -118,6 +127,17 @@ export default function GalleryScreen({
       return;
     }
 
+    const pending = {
+      id: `pending-${Date.now()}`,
+      imageUrl: photoUrl.trim(),
+      title: photoTitle.trim(),
+      note: photoNote.trim() || 'A sweet memory together 💕',
+      authorId: userId,
+      createdAt: new Date().toISOString(),
+    };
+    // Show the photo at once while it uploads to Firestore.
+    setPendingPhotos((prev) => [pending, ...prev]);
+
     try {
       await addDoc(collection(db, 'couples', coupleId, 'gallery'), {
         imageUrl: photoUrl.trim(),
@@ -134,6 +154,7 @@ export default function GalleryScreen({
       setShowAddModal(false);
     } catch (e: any) {
       Alert.alert('Error', e.message);
+      setPendingPhotos((prev) => prev.filter((p) => p.id !== pending.id));
     }
   };
 
@@ -238,7 +259,7 @@ export default function GalleryScreen({
       {/* VIEW 1: GALLERY PHOTO GRID */}
       {activeTab === 'grid' && (
         <View style={styles.photoGrid}>
-          {photos.length === 0 ? (
+          {galleryPhotos.length === 0 ? (
             <View style={[styles.emptyBox, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
               <Heart color={colors.subText} size={36} />
               <Text style={[styles.emptyText, { color: colors.subText }]}>
@@ -246,36 +267,39 @@ export default function GalleryScreen({
               </Text>
             </View>
           ) : (
-            photos.map((item) => (
-              <TouchableOpacity
-                key={item.id}
-                style={[styles.gridImageWrapper, { borderColor: colors.border }]}
-                onPress={() => setSelectedDetailPhoto(item)}
-              >
-                {item.imageUrls?.length ? (
-                  <View style={styles.gridCollage}>
-                    {item.imageUrls.slice(0, 4).map((u: string, i: number) => (
-                      <Image key={i} source={{ uri: u }} style={styles.gridCollageTile} />
-                    ))}
+            galleryPhotos.map((item) => {
+              const isPending = pendingIds.has(item.id);
+              return (
+                <TouchableOpacity
+                  key={item.id}
+                  style={[styles.gridImageWrapper, { borderColor: colors.border }]}
+                  onPress={() => setSelectedDetailPhoto(item)}
+                >
+                  {item.imageUrls?.length ? (
+                    <View style={styles.gridCollage}>
+                      {item.imageUrls.slice(0, 4).map((u: string, i: number) => (
+                        <Image key={i} source={{ uri: u }} style={styles.gridCollageTile} />
+                      ))}
+                    </View>
+                  ) : (
+                    <Image source={{ uri: item.imageUrl }} style={styles.gridImage} />
+                  )}
+                  {item.authorId === userId && !isPending && (
+                    <TouchableOpacity
+                      style={styles.deleteBadge}
+                      onPress={() => handleDeletePhoto(item)}
+                    >
+                      <Trash2 color="#FFF" size={13} />
+                    </TouchableOpacity>
+                  )}
+                  <View style={styles.imageOverlay}>
+                    <Text numberOfLines={1} style={styles.imageOverlayTitle}>
+                      {isPending ? `⏳ ${item.title}` : item.imageUrls?.length ? `🎨 ${item.title}` : item.title}
+                    </Text>
                   </View>
-                ) : (
-                  <Image source={{ uri: item.imageUrl }} style={styles.gridImage} />
-                )}
-                {item.authorId === userId && (
-                  <TouchableOpacity
-                    style={styles.deleteBadge}
-                    onPress={() => handleDeletePhoto(item)}
-                  >
-                    <Trash2 color="#FFF" size={13} />
-                  </TouchableOpacity>
-                )}
-                <View style={styles.imageOverlay}>
-                  <Text numberOfLines={1} style={styles.imageOverlayTitle}>
-                    {item.imageUrls?.length ? `🎨 ${item.title}` : item.title}
-                  </Text>
-                </View>
-              </TouchableOpacity>
-            ))
+                </TouchableOpacity>
+              );
+            })
           )}
         </View>
       )}
