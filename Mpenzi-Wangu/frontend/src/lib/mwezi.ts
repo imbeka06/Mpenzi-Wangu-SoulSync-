@@ -536,7 +536,71 @@ export const computePatterns = (logs: DayLog[], periods: PeriodEntry[], lang: La
       );
     }
   }
-  return out.slice(0, 6);
+  // Mood insight: low / irritable / anxious often near the same cycle day.
+  const lowMoods = logs.filter(
+    (l) => l.mood === 'low' || l.mood === 'irritable' || l.mood === 'anxious'
+  );
+  if (lowMoods.length >= 2) {
+    const cycles: number[] = [];
+    lowMoods.forEach((log) => {
+      const before = starts.filter((st) => st <= log.date).sort().pop();
+      if (before) cycles.push(daysDiff(parseDate(before), parseDate(log.date)));
+    });
+    if (cycles.length >= 2) {
+      const min = Math.min(...cycles);
+      const max = Math.max(...cycles);
+      if (max - min <= 5) {
+        out.push(
+          lang === 'sw'
+            ? `Hisia ngumu (huzuni, hasira, wasiwasi) hujitokeza karibu siku ${min + 1}–${max + 1} za mzunguko.`
+            : `Low or difficult mood often shows up around day ${min + 1}–${max + 1} of your cycle.`
+        );
+      } else {
+        const avg = Math.round(cycles.reduce((a, b) => a + b, 0) / cycles.length);
+        out.push(
+          lang === 'sw'
+            ? `Hisia ngumu hujitokeza kwa wastani karibu siku ${avg + 1} za mzunguko.`
+            : `Low or difficult mood tends to show up around day ${avg + 1} of your cycle.`
+        );
+      }
+    }
+  }
+
+  return out.slice(0, 7);
+};
+
+export const buildReminder = (
+  pred: Prediction | null,
+  profile: MweziProfile,
+  lang: Lang
+): string | null => {
+  const sw = lang === 'sw';
+  const parts: string[] = [];
+  if (profile.padsLeft < 3) {
+    parts.push(sw ? 'Pads zinakaribia kuisha. Zinunue kabla ya hedhi.' : 'Pads are low. Restock before your period.');
+  }
+  if (pred) {
+    if (pred.highDays >= 0 && pred.lowDays <= 7) {
+      parts.push(
+        sw
+          ? 'Hedhi inaweza kufika wiki hii. Weka pads kwenye begi lako.'
+          : 'Period likely this week. Pack your pads.'
+      );
+    } else if (pred.lowDays > 7 && pred.lowDays <= 14) {
+      parts.push(
+        sw
+          ? `Hedhi inatarajiwa baada ya siku ${Math.max(0, pred.lowDays)}–${pred.highDays}. Jiandae kidogo.`
+          : `Period may come in about ${Math.max(0, pred.lowDays)}–${pred.highDays} days. Get ready.`
+      );
+    } else if (pred.lateDays > 0 && pred.lateDays <= 60) {
+      parts.push(
+        sw
+          ? `Hedhi imechelewa kwa takriban siku ${pred.lateDays}. Kama una wasiwasi, ongea na daktari.`
+          : `Period is later than predicted by about ${pred.lateDays} days. Talk to a doctor if you are worried.`
+      );
+    }
+  }
+  return parts.length ? parts.join(' ') : null;
 };
 
 export const computeRedFlags = (

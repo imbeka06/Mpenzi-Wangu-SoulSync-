@@ -15,7 +15,6 @@ import {
   Calendar,
   Heart,
   Sparkles,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   BookOpen,
@@ -27,7 +26,12 @@ import {
   PhoneCall,
   Lock,
   Send,
+  Bell,
+  EyeOff,
 } from 'lucide-react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Print from 'expo-print';
+import * as Sharing from 'expo-sharing';
 import {
   collection,
   doc,
@@ -115,6 +119,53 @@ export default function CycleScreen({
 
   // Supply tracker local state
   const [packCostText, setPackCostText] = useState('');
+
+  // Privacy: PIN lock and safety mode (stored only on this phone)
+  const PIN_KEY = 'mwezi_pin';
+  const [storedPin, setStoredPin] = useState('');
+  const [locked, setLocked] = useState(false);
+  const [pinEntry, setPinEntry] = useState('');
+  const [newPin, setNewPin] = useState('');
+  const [safeMode, setSafeMode] = useState(false);
+  const [safeTaps, setSafeTaps] = useState(0);
+
+  useEffect(() => {
+    AsyncStorage.getItem(PIN_KEY)
+      .then((saved) => {
+        if (saved && /^\d{4}$/.test(saved)) {
+          setStoredPin(saved);
+          setLocked(true);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const savePin = async () => {
+    if (!/^\d{4}$/.test(newPin)) {
+      Alert.alert('PIN', 'Enter exactly 4 digits.');
+      return;
+    }
+    try {
+      await AsyncStorage.setItem(PIN_KEY, newPin);
+      setStoredPin(newPin);
+      setNewPin('');
+      Alert.alert('PIN saved', 'Mwezi Care will ask for this PIN on this phone.');
+    } catch {
+      Alert.alert('Error', 'Could not save PIN on this phone.');
+    }
+  };
+
+  const removePin = async () => {
+    try {
+      await AsyncStorage.removeItem(PIN_KEY);
+      setStoredPin('');
+      setLocked(false);
+      setNewPin('');
+      Alert.alert('PIN removed', 'Mwezi Care will open without a PIN on this phone.');
+    } catch {
+      Alert.alert('Error', 'Could not remove PIN.');
+    }
+  };
 
   // ---- Firestore listeners ------------------------------------------------
 
@@ -286,6 +337,8 @@ export default function CycleScreen({
   }, [logs]);
   const partnerLogDate = logs[today] ? today : latestLogDate;
   const partnerLog = partnerLogDate ? logFor(partnerLogDate) : null;
+
+  const reminder = useMemo(() => Mw.buildReminder(pred, profile, lang), [pred, profile, lang]);
 
   // ---- Writers ------------------------------------------------------------
 
@@ -491,8 +544,35 @@ export default function CycleScreen({
 
   const shareReport = async () => {
     try {
-      await RNShare.share({ title: 'Mwezi Care doctor summary', message: reportText });
-    } catch {}
+      const escaped = reportText
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+      const html = `<!DOCTYPE html><html><head><meta charset="utf-8" /><style>
+        body { font-family: Helvetica, Arial, sans-serif; padding: 24px; color: #111; }
+        h1 { font-size: 18px; margin-bottom: 4px; }
+        p.note { font-size: 11px; color: #555; }
+        pre { font-family: Menlo, Consolas, monospace; font-size: 11px; white-space: pre-wrap; line-height: 1.5; }
+      </style></head><body>
+        <h1>Mwezi Care – Doctor Summary</h1>
+        <p class="note">Self-logged data. Not a diagnosis. Generated with Mpenzi-Wangu.</p>
+        <pre>${escaped}</pre>
+      </body></html>`;
+      const { uri } = await Print.printToFileAsync({ html });
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(uri, {
+          mimeType: 'application/pdf',
+          dialogTitle: 'Mwezi Care doctor report (PDF)',
+          UTI: 'com.adobe.pdf',
+        });
+      } else {
+        await RNShare.share({ title: 'Mwezi Care doctor summary', message: reportText });
+      }
+    } catch {
+      try {
+        await RNShare.share({ title: 'Mwezi Care doctor summary', message: reportText });
+      } catch {}
+    }
   };
 
   // ---- Calendar grid ------------------------------------------------------
@@ -550,6 +630,82 @@ export default function CycleScreen({
     );
   }
 
+  // Quick hide screen (safety mode): looks like a plain notes page.
+  if (safeMode) {
+    return (
+      <View style={{ flex: 1, backgroundColor: '#FFFFFF', paddingHorizontal: 24, paddingTop: 32 }}>
+        <TouchableOpacity
+          activeOpacity={1}
+          onPress={() => {
+            const n = safeTaps + 1;
+            if (n >= 5) {
+              setSafeTaps(0);
+              setSafeMode(false);
+              setLocked(!!storedPin);
+            } else {
+              setSafeTaps(n);
+            }
+          }}
+        >
+          <Text style={{ fontSize: 24, fontWeight: '700', color: '#111827' }}>Notes</Text>
+        </TouchableOpacity>
+        <Text style={{ fontSize: 14, color: '#4B5563', marginTop: 18 }}>Shopping list</Text>
+        <Text style={{ fontSize: 13, color: '#6B7280', marginTop: 8, lineHeight: 22 }}>
+          - Maize flour{`\n`}- Milk{`\n`}- Soap{`\n`}- Sugar{`\n`}- Cooking oil
+        </Text>
+        <Text style={{ fontSize: 14, color: '#4B5563', marginTop: 22 }}>Reminders</Text>
+        <Text style={{ fontSize: 13, color: '#6B7280', marginTop: 8, lineHeight: 22 }}>
+          - Call mum on Sunday{`\n`}- Pay rent by 5th
+        </Text>
+      </View>
+    );
+  }
+
+  // PIN lock screen: protects Mwezi Care on this phone.
+  if (locked && storedPin) {
+    return (
+      <View style={[styles.lockWrap, { backgroundColor: colors.background }]}>
+        <Lock color={colors.primary} size={30} />
+        <Text style={[styles.lockTitle, { color: colors.headerText }]}>Mwezi Care is locked</Text>
+        <Text style={[styles.tiny, { color: colors.subText, textAlign: 'center' }]}>
+          Enter your 4-digit PIN to open this page on this phone.
+        </Text>
+        <TextInput
+          style={[
+            styles.input,
+            styles.pinInput,
+            {
+              backgroundColor: colors.cardBg,
+              borderColor: colors.border,
+              color: colors.inputText,
+            },
+          ]}
+          placeholder="••••"
+          placeholderTextColor={colors.subText}
+          value={pinEntry}
+          onChangeText={setPinEntry}
+          keyboardType="number-pad"
+          secureTextEntry
+          maxLength={4}
+        />
+        <TouchableOpacity
+          style={[styles.primaryBtn, { backgroundColor: colors.primary, width: '100%' }]}
+          onPress={() => {
+            if (pinEntry === storedPin) {
+              setLocked(false);
+              setPinEntry('');
+            } else {
+              Alert.alert('Wrong PIN', 'Try again.');
+              setPinEntry('');
+            }
+          }}
+        >
+          <Text style={styles.primaryBtnText}>Unlock</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
   // =========================================================================
   // PARTNER VIEW
   // =========================================================================
@@ -568,6 +724,13 @@ export default function CycleScreen({
         <View style={styles.titleRow}>
           <Heart color={colors.primary} size={20} fill={colors.primary} />
           <Text style={[styles.screenTitle, { color: colors.headerText }]}>Mwezi Care · Partner View</Text>
+          <View style={{ flex: 1 }} />
+          <TouchableOpacity
+            style={[styles.iconCircle, { borderColor: colors.border, backgroundColor: colors.cardBg }]}
+            onPress={() => setSafeMode(true)}
+          >
+            <EyeOff color={colors.subText} size={16} />
+          </TouchableOpacity>
         </View>
         <Text style={[styles.screenSub, { color: colors.subText }]}>
           {isOwner
@@ -618,6 +781,13 @@ export default function CycleScreen({
                 ? 'Hii ni wigo wa makadirio, si tarehe kamili. Mizunguko hubadilika.'
                 : 'This is an estimated range, not an exact date. Cycles change.'}
             </Text>
+            {pred.highDays >= 0 && pred.lowDays <= 7 && (
+              <Text style={[styles.warnText, { color: colors.primary }]}>
+                {lang === 'sw'
+                  ? 'Kumbuka: hedhi inaweza kufika wiki hii. Kuwa tayari na upole.'
+                  : 'Heads-up: her period may come this week. Be ready and gentle.'}
+              </Text>
+            )}
           </View>
         )}
 
@@ -776,6 +946,20 @@ export default function CycleScreen({
         <Calendar color={colors.headerText} size={20} />
         <Text style={[styles.screenTitle, { color: colors.headerText }]}>Mwezi Care</Text>
         <View style={{ flex: 1 }} />
+        <TouchableOpacity
+          style={[styles.iconCircle, { borderColor: colors.border, backgroundColor: colors.cardBg }]}
+          onPress={() => setSafeMode(true)}
+        >
+          <EyeOff color={colors.subText} size={15} />
+        </TouchableOpacity>
+        {storedPin ? (
+          <TouchableOpacity
+            style={[styles.iconCircle, { borderColor: colors.border, backgroundColor: colors.cardBg }]}
+            onPress={() => setLocked(true)}
+          >
+            <Lock color={colors.subText} size={15} />
+          </TouchableOpacity>
+        ) : null}
         {isOwner && (
           <TouchableOpacity
             style={[styles.langBtn, { borderColor: colors.border, backgroundColor: colors.cardBg }]}
@@ -847,6 +1031,18 @@ export default function CycleScreen({
               })}
             </View>
           </ScrollView>
+
+          {reminder && (
+            <View
+              style={[
+                card,
+                { marginTop: 12, flexDirection: 'row', alignItems: 'center', gap: 10, borderColor: colors.primary },
+              ]}
+            >
+              <Bell color={colors.primary} size={18} />
+              <Text style={[styles.body, { color: colors.inputText, flex: 1 }]}>{reminder}</Text>
+            </View>
+          )}
 
           {/* ===================== CALENDAR ===================== */}
           {tab === 'calendar' && (
@@ -1961,6 +2157,70 @@ export default function CycleScreen({
                   </View>
                 ))}
               </View>
+
+              {/* Privacy tools: PIN lock and safety mode */}
+              <View style={[card, { marginTop: 12 }]}>
+                <View style={styles.titleRow}>
+                  <Lock color={colors.primary} size={16} />
+                  <Text style={[styles.cardTitle, { color: colors.inputText, marginBottom: 0 }]}>
+                    {lang === 'sw' ? 'Faragha: PIN na hali ya usalama' : 'Privacy: PIN lock and safety mode'}
+                  </Text>
+                </View>
+                <Text style={[styles.tiny, { color: colors.subText, marginTop: 4 }]}>
+                  {lang === 'sw'
+                    ? 'PIN inakaa kwenye simu hii tu na inalinda Mwezi Care. Hali ya usalama inabadilisha ukurasa kuwa orodha ya kawaida ya manunuzi. Bonyeza jina "Notes" mara 5 kurudi. Data yako haiuuzwi.'
+                    : 'The PIN stays on this phone only and locks Mwezi Care. Safety mode changes the page to a plain shopping list. Tap the title "Notes" 5 times to come back. Your data is never sold.'}
+                </Text>
+                <Text style={[styles.miniLabel, { color: colors.inputText }]}>
+                  {storedPin
+                    ? lang === 'sw' ? 'PIN imewekwa. Badilisha au ondoa:' : 'PIN is set. Change or remove it:'
+                    : lang === 'sw' ? 'Weka PIN ya tarakimu 4' : 'Set a 4-digit PIN'}
+                </Text>
+                <TextInput
+                  style={[
+                    styles.input,
+                    {
+                      backgroundColor: colors.background,
+                      borderColor: colors.border,
+                      color: colors.inputText,
+                    },
+                  ]}
+                  placeholder={lang === 'sw' ? 'PIN mpya (tarakimu 4)' : 'New PIN (4 digits)'}
+                  placeholderTextColor={colors.subText}
+                  keyboardType="number-pad"
+                  secureTextEntry
+                  maxLength={4}
+                  value={newPin}
+                  onChangeText={setNewPin}
+                />
+                <View style={styles.btnRow}>
+                  <TouchableOpacity
+                    style={[styles.primaryBtn, { backgroundColor: colors.primary, flex: 1, marginTop: 0 }]}
+                    onPress={savePin}
+                  >
+                    <Text style={styles.primaryBtnText}>{lang === 'sw' ? 'Hifadhi PIN' : 'Save PIN'}</Text>
+                  </TouchableOpacity>
+                  {storedPin ? (
+                    <TouchableOpacity
+                      style={[styles.outlineBtn, { borderColor: '#E53E3E', flex: 1 }]}
+                      onPress={removePin}
+                    >
+                      <Text style={{ color: '#E53E3E', fontWeight: '800', fontSize: 12 }}>
+                        {lang === 'sw' ? 'Ondoa PIN' : 'Remove PIN'}
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+                <TouchableOpacity
+                  style={[styles.outlineBtn, { borderColor: colors.border, marginTop: 8 }]}
+                  onPress={() => setSafeMode(true)}
+                >
+                  <EyeOff color={colors.primary} size={14} />
+                  <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 12, marginLeft: 6 }}>
+                    {lang === 'sw' ? 'Ficha ukurasa sasa (hali ya usalama)' : 'Hide this page now (safety mode)'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
             </View>
           )}
 
@@ -2038,6 +2298,10 @@ const styles = StyleSheet.create({
   screenTitle: { fontSize: 20, fontWeight: '800' },
   screenSub: { fontSize: 11, marginTop: 3 },
   langBtn: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12, borderWidth: 1 },
+  iconCircle: { padding: 6, borderRadius: 14, borderWidth: 1, marginLeft: 4 },
+  lockWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
+  lockTitle: { fontSize: 18, fontWeight: '800', marginTop: 10, marginBottom: 4 },
+  pinInput: { textAlign: 'center', fontSize: 22, letterSpacing: 8, marginTop: 16 },
   segment: {
     flexDirection: 'row',
     borderRadius: 14,
