@@ -17,12 +17,34 @@ import {
   PenTool,
   Image as ImageIcon,
   Disc,
+  Play,
+  Pause,
+  ExternalLink,
 } from 'lucide-react-native';
+import YoutubePlayer from 'react-native-youtube-iframe';
+import { WebView } from 'react-native-webview';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useTheme } from '../context/ThemeContext';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
+
+type SongOfDay = {
+  title: string;
+  artist: string;
+  dedication: string;
+  setBy: string;
+  source?: 'youtube' | 'spotify' | string;
+  youtubeVideoId?: string;
+  spotifyTrackId?: string;
+};
+
+const spotifyTrackIdOf = (url: string) => {
+  if (!url) return '';
+  const id = url.trim();
+  if (id.includes('track/')) return id.split('track/')[1].split('?')[0];
+  return id;
+};
 
 export default function HomeScreen({
   coupleId = '',
@@ -33,12 +55,8 @@ export default function HomeScreen({
 }) {
   const { colors } = useTheme();
 
-  const [songOfTheDay, setSongOfTheDay] = useState<{
-    title: string;
-    artist: string;
-    dedication: string;
-    setBy: string;
-  } | null>(null);
+  const [songOfTheDay, setSongOfTheDay] = useState<SongOfDay | null>(null);
+  const [playing, setPlaying] = useState(false);
 
   const scrollX = useRef(new Animated.Value(SCREEN_WIDTH)).current;
 
@@ -59,6 +77,11 @@ export default function HomeScreen({
     return () => unsubscribe();
   }, [coupleId]);
 
+  // A new song starts paused.
+  useEffect(() => {
+    setPlaying(false);
+  }, [songOfTheDay?.title, songOfTheDay?.youtubeVideoId, songOfTheDay?.spotifyTrackId]);
+
   // Smooth Marquee Ticker Animation Loop
   useEffect(() => {
     if (!songOfTheDay) return;
@@ -77,9 +100,22 @@ export default function HomeScreen({
     return () => animation.stop();
   }, [songOfTheDay]);
 
+  const isSpotify = songOfTheDay?.source === 'spotify';
+  const youtubeId = !isSpotify ? songOfTheDay?.youtubeVideoId || '' : '';
+  const spotifyId = isSpotify ? spotifyTrackIdOf(songOfTheDay?.spotifyTrackId || '') : '';
+  const canPlay = !!(youtubeId || spotifyId);
+
   const marqueeText = songOfTheDay
-    ? `🎵 Song of the Day: "${songOfTheDay.title}" — "${songOfTheDay.dedication}" 💕   Tap to listen together!   `
-    : `🎵 Set your Song of the Day in Music 💕   Tap to open Jam Room!   `;
+    ? `🎵 Song of the Day: "${songOfTheDay.title}" — "${songOfTheDay.dedication}" 💕   ${canPlay ? 'Tap to play' : 'Set it up in Music'}   `
+    : `🎵 Set your Song of the Day in Music 💕   Tap to open Music   `;
+
+  const handleBannerPress = () => {
+    if (canPlay) {
+      setPlaying((p) => !p);
+    } else {
+      onNavigate('music');
+    }
+  };
 
   const actions = [
     { screen: 'chat', label: 'Talk', desc: 'Calls & chat', Icon: MessageCircle, color: colors.primary },
@@ -102,14 +138,20 @@ export default function HomeScreen({
         Your private space for two
       </Text>
 
-      {/* Song of the Day ticker */}
+      {/* Song of the Day ticker: tap to play or pause right here */}
       <TouchableOpacity
         style={[styles.ticker, { backgroundColor: colors.primary }]}
-        onPress={() => onNavigate('music')}
+        onPress={handleBannerPress}
         activeOpacity={0.85}
       >
         <View style={styles.tickerBadge}>
-          <Disc color="#FFFFFF" size={15} />
+          {playing ? (
+            <Pause color="#FFFFFF" size={15} />
+          ) : canPlay ? (
+            <Play color="#FFFFFF" size={15} />
+          ) : (
+            <Disc color="#FFFFFF" size={15} />
+          )}
         </View>
         <View style={styles.tickerClipWindow}>
           <Animated.Text
@@ -120,6 +162,39 @@ export default function HomeScreen({
           </Animated.Text>
         </View>
       </TouchableOpacity>
+
+      {/* Open the Music space only when you choose to */}
+      <TouchableOpacity
+        style={styles.openMusicRow}
+        onPress={() => onNavigate('music')}
+        activeOpacity={0.7}
+      >
+        <Text style={[styles.openMusicText, { color: colors.primary }]}>
+          {playing ? 'Playing from the banner' : 'Open Music space'}
+        </Text>
+        <ExternalLink color={colors.primary} size={12} />
+      </TouchableOpacity>
+
+      {/* Inline player under the banner */}
+      {playing && canPlay && (
+        <View style={[styles.playerBox, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
+          {isSpotify && spotifyId ? (
+            <WebView
+              style={{ height: 152, borderRadius: 12 }}
+              source={{
+                uri: `https://open.spotify.com/embed/track/${spotifyId}?utm_source=generator&theme=0`,
+              }}
+              allowsInlineMediaPlayback={true}
+            />
+          ) : (
+            <YoutubePlayer height={180} play={playing} videoId={youtubeId} />
+          )}
+          <TouchableOpacity style={styles.playerClose} onPress={() => setPlaying(false)}>
+            <Pause color={colors.primary} size={14} />
+            <Text style={[styles.playerCloseText, { color: colors.primary }]}>Pause</Text>
+          </TouchableOpacity>
+        </View>
+      )}
 
       <View style={styles.grid}>
         {actions.map(({ screen, label, desc, Icon, color }) => (
@@ -149,7 +224,6 @@ const styles = StyleSheet.create({
     paddingVertical: 11,
     paddingHorizontal: 12,
     borderRadius: 14,
-    marginBottom: 16,
     overflow: 'hidden',
   },
   tickerBadge: {
@@ -160,6 +234,31 @@ const styles = StyleSheet.create({
   },
   tickerClipWindow: { flex: 1, overflow: 'hidden' },
   tickerText: { color: '#FFFFFF', fontWeight: '700', fontSize: 12 },
+  openMusicRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-end',
+    gap: 4,
+    paddingVertical: 6,
+    marginBottom: 8,
+  },
+  openMusicText: { fontSize: 11, fontWeight: '800' },
+  playerBox: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 8,
+    marginBottom: 14,
+    overflow: 'hidden',
+  },
+  playerClose: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-end',
+    gap: 4,
+    paddingVertical: 4,
+    paddingHorizontal: 6,
+  },
+  playerCloseText: { fontSize: 11, fontWeight: '800' },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   card: { width: '48%', padding: 14, borderRadius: 16, borderWidth: 1, gap: 4 },
   cardTitle: { fontSize: 14, fontWeight: '700', marginTop: 2 },
