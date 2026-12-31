@@ -208,6 +208,25 @@ export default function CycleScreen({
       .catch(() => {});
   }, []);
 
+  // Ask before hiding, and say how to come back. This stops accidental taps
+  // on the eye icon from trapping the page on the fake Notes screen.
+  const openSafetyMode = () => {
+    Alert.alert(
+      'Hide Mwezi Care?',
+      'The page will look like a plain Notes page with a shopping list and reminders. To come back, tap the title "Notes" 5 times.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Hide',
+          onPress: () => {
+            setSafeTaps(0);
+            setSafeMode(true);
+          },
+        },
+      ]
+    );
+  };
+
   const savePin = async () => {
     if (!/^\d{4}$/.test(newPin)) {
       Alert.alert('PIN', 'Enter exactly 4 digits.');
@@ -869,7 +888,7 @@ export default function CycleScreen({
           <View style={{ flex: 1 }} />
           <TouchableOpacity
             style={[styles.iconCircle, { borderColor: colors.border, backgroundColor: colors.cardBg }]}
-            onPress={() => setSafeMode(true)}
+            onPress={openSafetyMode}
           >
             <EyeOff color={colors.subText} size={16} />
           </TouchableOpacity>
@@ -1102,7 +1121,7 @@ export default function CycleScreen({
         <View style={{ flex: 1 }} />
         <TouchableOpacity
           style={[styles.iconCircle, { borderColor: colors.border, backgroundColor: colors.cardBg }]}
-          onPress={() => setSafeMode(true)}
+          onPress={openSafetyMode}
         >
           <EyeOff color={colors.subText} size={15} />
         </TouchableOpacity>
