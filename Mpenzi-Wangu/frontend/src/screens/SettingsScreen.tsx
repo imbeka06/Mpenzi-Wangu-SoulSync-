@@ -757,6 +757,10 @@ export default function SettingsScreen({
           <Text style={styles.logoutBtnText}>Log Out</Text>
         </TouchableOpacity>
       )}
+
+      <Text style={[styles.creditText, { color: colors.subText }]}>
+        Developed by I&I Solutions
+      </Text>
     </ScrollView>
   );
 }
@@ -836,5 +840,11 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     borderRadius: 12,
     borderWidth: 2,
+  },
+  creditText: {
+    fontSize: 11,
+    textAlign: 'center',
+    marginTop: 20,
+    fontWeight: '600',
   },
 });
