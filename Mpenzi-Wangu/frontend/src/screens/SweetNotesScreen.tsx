@@ -21,6 +21,7 @@ import {
   Inbox,
   SendHorizontal,
   MessageCircle,
+  Trash2,
 } from 'lucide-react-native';
 import YoutubePlayer from 'react-native-youtube-iframe';
 import { WebView } from 'react-native-webview';
@@ -32,6 +33,7 @@ import {
   orderBy,
   doc,
   updateDoc,
+  deleteDoc,
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useTheme } from '../context/ThemeContext';
@@ -134,6 +136,29 @@ export default function SweetNotesScreen({
     } catch (e: any) {
       Alert.alert('Error', e.message);
     }
+  };
+
+  const handleDeleteDraft = (draft: any) => {
+    Alert.alert('Delete draft?', `Delete "${draft.title}"? This cannot be undone.`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await deleteDoc(doc(db, 'couples', coupleId, 'sweetNotes', draft.id));
+            if (editingDraftId === draft.id) {
+              setEditingDraftId(null);
+              setNoteTitle('');
+              setNoteContent('');
+              setMusicUrl('');
+            }
+          } catch (e: any) {
+            Alert.alert('Delete Error', e?.message || 'Could not delete this draft.');
+          }
+        },
+      },
+    ]);
   };
 
   // Filter Notes by Receiver vs Sender Perspective
@@ -421,28 +446,38 @@ export default function SweetNotesScreen({
                 </View>
               ) : (
                 draftNotes.map((draft) => (
-                  <TouchableOpacity
+                  <View
                     key={draft.id}
-                    style={[styles.noteCard, { backgroundColor: colors.cardBg, borderColor: colors.border }]}
-                    onPress={() => {
-                      setEditingDraftId(draft.id);
-                      setNoteTitle(draft.title);
-                      setNoteContent(draft.content);
-                      setMusicUrl(draft.musicUrl || '');
-                      setActiveTab('create');
-                    }}
+                    style={[styles.noteCard, styles.draftCard, { backgroundColor: colors.cardBg, borderColor: colors.border }]}
                   >
-                    <View style={styles.noteCardHeader}>
-                      <Text style={[styles.noteCardTitle, { color: colors.inputText }]}>{draft.title}</Text>
-                      <View style={[styles.sentBadge, { backgroundColor: '#E67E2220' }]}>
-                        <Clock color="#E67E22" size={12} />
-                        <Text style={[styles.sentBadgeText, { color: '#E67E22' }]}>Draft 📂</Text>
+                    <TouchableOpacity
+                      style={{ flex: 1, gap: 8 }}
+                      onPress={() => {
+                        setEditingDraftId(draft.id);
+                        setNoteTitle(draft.title);
+                        setNoteContent(draft.content);
+                        setMusicUrl(draft.musicUrl || '');
+                        setActiveTab('create');
+                      }}
+                    >
+                      <View style={styles.noteCardHeader}>
+                        <Text style={[styles.noteCardTitle, { color: colors.inputText, flex: 1 }]}>{draft.title}</Text>
+                        <View style={[styles.sentBadge, { backgroundColor: '#E67E2220' }]}>
+                          <Clock color="#E67E22" size={12} />
+                          <Text style={[styles.sentBadgeText, { color: '#E67E22' }]}>Draft 📂</Text>
+                        </View>
                       </View>
-                    </View>
-                    <Text numberOfLines={2} style={[styles.noteCardPreview, { color: colors.subText }]}>
-                      {draft.content}
-                    </Text>
-                  </TouchableOpacity>
+                      <Text numberOfLines={2} style={[styles.noteCardPreview, { color: colors.subText }]}>
+                        {draft.content}
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.deleteDraftBtn, { borderColor: '#E53E3E' }]}
+                      onPress={() => handleDeleteDraft(draft)}
+                    >
+                      <Trash2 color="#E53E3E" size={16} />
+                    </TouchableOpacity>
+                  </View>
                 ))
               )}
             </View>
@@ -500,6 +535,8 @@ const styles = StyleSheet.create({
   emptyText: { fontSize: 13, textAlign: 'center' },
 
   noteCard: { padding: 16, borderRadius: 20, borderWidth: 1, gap: 8 },
+  draftCard: { flexDirection: 'row', alignItems: 'center' },
+  deleteDraftBtn: { padding: 10, borderRadius: 12, borderWidth: 1, marginLeft: 8 },
   noteCardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   noteCardTitle: { fontSize: 16, fontWeight: '800' },
   noteCardPreview: { fontSize: 12, lineHeight: 18 },
