@@ -10,9 +10,9 @@ import {
   Alert,
   ActivityIndicator,
 } from 'react-native';
-import { Camera, Save, Check, LogOut } from 'lucide-react-native';
+import { Camera, Save, Check, LogOut, Users, UserMinus } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { doc, getDoc, setDoc, updateDoc, onSnapshot } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useTheme, ThemeKey, THEMES } from '../context/ThemeContext';
 
@@ -20,10 +20,12 @@ export default function SettingsScreen({
   userId,
   coupleId,
   onLogout,
+  onSpaceLeft,
 }: {
   userId: string;
   coupleId: string;
   onLogout?: () => void;
+  onSpaceLeft?: () => void;
 }) {
   const { themeKey, setThemeKey, colors } = useTheme();
 
@@ -31,6 +33,9 @@ export default function SettingsScreen({
   const [aboutBio, setAboutBio] = useState('');
   const [avatarUrl, setAvatarUrl] = useState('');
   const [saving, setSaving] = useState(false);
+  const [members, setMembers] = useState<string[]>([]);
+  const [spaceStatus, setSpaceStatus] = useState('');
+  const [spaceBusy, setSpaceBusy] = useState(false);
 
   const themeOptions: { key: ThemeKey; name: string; color: string; darkText?: boolean }[] = [
     { key: 'system', name: 'System Default 📱', color: '#E5E7EB', darkText: true },
@@ -68,6 +73,25 @@ export default function SettingsScreen({
     };
   }, [userId]);
 
+  // Watch the couple space so the partner section updates live.
+  useEffect(() => {
+    if (!coupleId) return;
+    const unsub = onSnapshot(
+      doc(db, 'couples', coupleId),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data();
+          setMembers(data.members || []);
+          setSpaceStatus(data.status || '');
+        }
+      },
+      () => {}
+    );
+    return unsub;
+  }, [coupleId]);
+
+  const partnerId = members.find((m) => m !== userId) || '';
+
   const pickImage = async () => {
     const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permissionResult.granted) {
@@ -79,20 +103,94 @@ export default function SettingsScreen({
       mediaTypes: ['images'],
       allowsEditing: true,
       aspect: [1, 1],
-      quality: 0.3,
+      quality: 0.25,
+      base64: true,
     });
 
-    if (!result.canceled && result.assets[0]?.uri) {
-      setAvatarUrl(result.assets[0].uri);
+    const asset = !result.canceled ? result.assets[0] : null;
+    if (asset?.base64) {
+      // Small photo stored inside the profile, so the partner can see it on any phone.
+      if (asset.base64.length > 600000) {
+        Alert.alert('Photo Too Large', 'Choose a smaller photo or crop it more.');
+      } else {
+        const mime = asset.mimeType || 'image/jpeg';
+        setAvatarUrl(`data:${mime};base64,${asset.base64}`);
+      }
+    } else if (asset?.uri) {
+      Alert.alert('Photo Not Saved', 'Could not read this photo. Try another one.');
     }
+  };
+
+  const handleRemovePartner = () => {
+    if (!partnerId) return;
+    Alert.alert(
+      'Remove partner',
+      'Your partner will lose access to this space and all shared data at once. You keep the space and the code. Your partner can join again with the code.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove partner',
+          style: 'destructive',
+          onPress: async () => {
+            setSpaceBusy(true);
+            try {
+              await updateDoc(doc(db, 'couples', coupleId), {
+                members: [userId],
+                status: 'waiting',
+                ownerId: userId,
+              });
+              Alert.alert('Partner removed', 'Your space is waiting for a partner. Share the code to add again.');
+            } catch (error: any) {
+              Alert.alert('Error', error?.message || 'Could not remove partner.');
+            } finally {
+              setSpaceBusy(false);
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handleLeaveSpace = () => {
+    Alert.alert(
+      'Leave space',
+      'You will lose access to this space and all shared data. Your partner keeps the space and code. You can join again later with the code.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Leave',
+          style: 'destructive',
+          onPress: async () => {
+            setSpaceBusy(true);
+            try {
+              const remaining = members.filter((m) => m !== userId);
+              if (remaining.length > 0) {
+                await updateDoc(doc(db, 'couples', coupleId), {
+                  members: remaining,
+                  status: 'waiting',
+                  ownerId: remaining[0],
+                });
+              }
+              await setDoc(doc(db, 'users', userId), { coupleId: '' }, { merge: true });
+              onSpaceLeft?.();
+            } catch (error: any) {
+              Alert.alert('Error', error?.message || 'Could not leave space.');
+            } finally {
+              setSpaceBusy(false);
+            }
+          },
+        },
+      ]
+    );
   };
 
   const handleSaveProfile = async () => {
     setSaving(true);
     try {
-      const validAvatar = avatarUrl.startsWith('http')
-        ? avatarUrl
-        : 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200';
+      const validAvatar =
+        avatarUrl.startsWith('http') || avatarUrl.startsWith('data:image')
+          ? avatarUrl
+          : 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200';
 
       const userRef = doc(db, 'users', userId);
       await setDoc(
@@ -140,8 +238,50 @@ export default function SettingsScreen({
           </View>
         </TouchableOpacity>
         <Text style={[styles.pickText, { color: colors.primary }]}>
-          Tap picture to choose photo from gallery
+          Tap picture to choose photo from gallery, then tap Save Changes
         </Text>
+      </View>
+
+      {/* Couple space: partner add / remove */}
+      <View style={[styles.card, { backgroundColor: colors.cardBg, borderColor: colors.border, alignItems: 'stretch' }]}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <Users color={colors.primary} size={18} />
+          <Text style={{ color: colors.inputText, fontWeight: '800', fontSize: 15 }}>Couple space</Text>
+        </View>
+        <Text style={[styles.spaceCode, { color: colors.primary }]}>{coupleId}</Text>
+        <Text style={[styles.label, { color: colors.inputText }]}>
+          {partnerId
+            ? 'Partner connected. Share settings live in Mwezi Care → Learn.'
+            : 'No partner yet. Share this code. Your partner enters it in "Join with Code".'}
+        </Text>
+        <Text style={[styles.themeHint, { color: colors.subText }]}>
+          {spaceStatus === 'connected'
+            ? 'Status: connected (2 people)'
+            : 'Status: waiting for a partner'}
+        </Text>
+        <Text style={[styles.themeHint, { color: colors.subText }]}>
+          To add a partner again: ask them to log in and tap "Join with Code", then enter this code. One space holds only two people.
+        </Text>
+
+        {partnerId ? (
+          <TouchableOpacity
+            style={[styles.dangerBtn, { borderColor: '#E53E3E' }, spaceBusy && { opacity: 0.6 }]}
+            onPress={handleRemovePartner}
+            disabled={spaceBusy}
+          >
+            <UserMinus color="#E53E3E" size={16} />
+            <Text style={styles.dangerBtnText}>Remove partner from space</Text>
+          </TouchableOpacity>
+        ) : null}
+
+        <TouchableOpacity
+          style={[styles.dangerBtn, { borderColor: '#E53E3E' }, spaceBusy && { opacity: 0.6 }]}
+          onPress={handleLeaveSpace}
+          disabled={spaceBusy}
+        >
+          <LogOut color="#E53E3E" size={16} />
+          <Text style={styles.dangerBtnText}>Leave space</Text>
+        </TouchableOpacity>
       </View>
 
       {/* Profile Form */}
@@ -282,4 +422,16 @@ const styles = StyleSheet.create({
     marginTop: 12,
   },
   logoutBtnText: { color: '#E53E3E', fontWeight: '800', fontSize: 14 },
+  spaceCode: { fontSize: 26, fontWeight: '900', letterSpacing: 3, textAlign: 'center', marginVertical: 10 },
+  dangerBtn: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingVertical: 11,
+    borderRadius: 12,
+    borderWidth: 1,
+    gap: 8,
+    marginTop: 8,
+  },
+  dangerBtnText: { color: '#E53E3E', fontWeight: '800', fontSize: 13 },
 });

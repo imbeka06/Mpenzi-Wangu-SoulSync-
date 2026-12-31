@@ -66,6 +66,23 @@ export default function AuthScreen({
       Alert.alert('No Couple Space', 'Create a space or join one with a partner code.');
       return;
     }
+    // Check the account is still a member. A partner may have removed it.
+    let removed = false;
+    try {
+      const cSnap = await getDoc(doc(db, 'couples', coupleId));
+      const members: string[] = cSnap.exists() ? cSnap.data().members || [] : [];
+      removed = !members.includes(uid);
+    } catch (e: any) {
+      if (e?.code === 'permission-denied') removed = true;
+    }
+    if (removed) {
+      await setDoc(doc(db, 'users', uid), { coupleId: '' }, { merge: true }).catch(() => {});
+      Alert.alert(
+        'Space Ended',
+        'You are no longer in that space. Create a space or join one with a partner code.'
+      );
+      return;
+    }
     onLoginSuccess(uid, coupleId);
   };
 

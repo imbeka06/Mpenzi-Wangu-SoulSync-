@@ -47,6 +47,18 @@ service cloud.firestore {
         && request.resource.data.members[1] == request.auth.uid
         && request.resource.data.ownerId == resource.data.ownerId;
 
+      // Update (leave or remove partner): a member can shrink the members
+      // list. The remaining member becomes owner; the space waits for a new
+      // partner to join with the same code.
+      allow update: if isAuth()
+        && request.auth.uid in resource.data.members
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'status', 'ownerId'])
+        && request.resource.data.members.size() == 1
+        && resource.data.members.size() > 1
+        && request.resource.data.members[0] in resource.data.members
+        && request.resource.data.ownerId == request.resource.data.members[0]
+        && request.resource.data.status == 'waiting';
+
       allow delete: if false;
 
       // ---- shared space data: both partners -----------------------------

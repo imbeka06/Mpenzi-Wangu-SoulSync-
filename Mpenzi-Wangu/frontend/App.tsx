@@ -3,7 +3,7 @@ import { SafeAreaView, View, Text, TouchableOpacity, StyleSheet, ActivityIndicat
 import { StatusBar } from 'expo-status-bar';
 import { Home, MessageCircle, Music, PenTool, AlertCircle, Settings, LogOut } from 'lucide-react-native';
 import { onAuthStateChanged, signOut } from '@firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot } from 'firebase/firestore';
 
 import { auth, db } from './src/lib/firebase';
 import { ThemeProvider, useTheme } from './src/context/ThemeContext';
@@ -47,6 +47,23 @@ function MainApp() {
     });
     return () => unsubscribe();
   }, []);
+
+  // If a partner removes this account from the space, drop the session at once.
+  useEffect(() => {
+    if (!session) return;
+    const unsub = onSnapshot(
+      doc(db, 'couples', session.coupleId),
+      (snap) => {
+        const members: string[] = snap.exists() ? snap.data().members || [] : [];
+        if (!snap.exists() || !members.includes(session.userId)) {
+          setSession(null);
+          setActiveTab('home');
+        }
+      },
+      () => {}
+    );
+    return unsub;
+  }, [session?.coupleId, session?.userId]);
 
   const handleLogout = async () => {
     try {
@@ -105,6 +122,10 @@ function MainApp() {
             userId={session.userId}
             coupleId={session.coupleId}
             onLogout={handleLogout}
+            onSpaceLeft={() => {
+              setSession(null);
+              setActiveTab('home');
+            }}
           />
         );
       default:

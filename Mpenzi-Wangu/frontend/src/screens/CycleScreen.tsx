@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -28,10 +28,23 @@ import {
   Send,
   Bell,
   EyeOff,
+  Mic,
+  Play,
+  Square,
+  Trash2,
 } from 'lucide-react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
+import {
+  useAudioRecorder,
+  useAudioRecorderState,
+  RecordingPresets,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+  createAudioPlayer,
+} from 'expo-audio';
+import { File, Paths } from 'expo-file-system';
 import {
   collection,
   doc,
@@ -77,6 +90,27 @@ const NOT_SAY_SW = [
 
 const emptyLog = (date: string): Mw.DayLog => ({ date, symptoms: [] });
 
+// Decode a base64 voice note into bytes so it can play from a temp file.
+const B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const decodeBase64 = (b64: string): Uint8Array => {
+  const clean = b64.replace(/[^A-Za-z0-9+/]/g, '');
+  const out = new Uint8Array(Math.floor((clean.length * 3) / 4));
+  let p = 0;
+  let buffer = 0;
+  let bits = 0;
+  for (let i = 0; i < clean.length; i++) {
+    const v = B64_CHARS.indexOf(clean[i]);
+    if (v < 0) continue;
+    buffer = (buffer << 6) | v;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out[p++] = (buffer >> bits) & 0xff;
+    }
+  }
+  return out.slice(0, p);
+};
+
 export default function CycleScreen({
   coupleId,
   userId = '',
@@ -112,6 +146,7 @@ export default function CycleScreen({
   // Journal state
   const [noteText, setNoteText] = useState('');
   const [noteMood, setNoteMood] = useState('');
+  const [noteAudio, setNoteAudio] = useState<{ base64: string; ext: string; dur: number } | null>(null);
   const [feeling, setFeeling] = useState('overwhelmed');
   const [needText, setNeedText] = useState('');
   const [extraText, setExtraText] = useState('');
@@ -128,6 +163,11 @@ export default function CycleScreen({
   const [newPin, setNewPin] = useState('');
   const [safeMode, setSafeMode] = useState(false);
   const [safeTaps, setSafeTaps] = useState(0);
+
+  // Voice notes: record with the phone microphone, keep short clips only.
+  const audioRecorder = useAudioRecorder(RecordingPresets.LOW_QUALITY);
+  const recorderState = useAudioRecorderState(audioRecorder, 250);
+  const playerRef = useRef<any>(null);
 
   useEffect(() => {
     AsyncStorage.getItem(PIN_KEY)
@@ -453,10 +493,68 @@ export default function CycleScreen({
 
   // ---- Journal ------------------------------------------------------------
 
+  const startVoiceNote = async () => {
+    try {
+      const perm = await requestRecordingPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert('Microphone', 'Allow microphone access to record a voice note.');
+        return;
+      }
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      await audioRecorder.prepareToRecordAsync();
+      audioRecorder.record();
+    } catch (e: any) {
+      Alert.alert('Record Error', e?.message || 'Could not start recording.');
+    }
+  };
+
+  const stopVoiceNote = async () => {
+    try {
+      await audioRecorder.stop();
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+      const uri = audioRecorder.uri;
+      if (!uri) throw new Error('No recording file.');
+      const file = new File(uri);
+      const base64 = await file.base64();
+      if (base64.length > 600000) {
+        Alert.alert('Voice note too long', 'Keep it under about 25 seconds so it can be saved.');
+        return;
+      }
+      const rawExt = uri.split('.').pop()?.toLowerCase() || 'm4a';
+      const ext = /^[a-z0-9]{2,5}$/.test(rawExt) ? rawExt : 'm4a';
+      const dur = Math.max(1, Math.round((recorderState.durationMillis || 0) / 1000));
+      setNoteAudio({ base64, ext, dur });
+    } catch (e: any) {
+      Alert.alert('Record Error', e?.message || 'Could not save recording.');
+    }
+  };
+
+  const playVoiceNote = async (note: { id: string; audioBase64?: string; audioExt?: string }) => {
+    try {
+      if (!note.audioBase64) return;
+      if (playerRef.current) {
+        try {
+          playerRef.current.remove?.();
+        } catch {}
+        playerRef.current = null;
+      }
+      const ext = note.audioExt || 'm4a';
+      const file = new File(Paths.cache, `mwezi-voice-${note.id}-${Date.now()}.${ext}`);
+      if (file.exists) file.delete();
+      file.create();
+      await file.write(decodeBase64(note.audioBase64));
+      const p = createAudioPlayer({ uri: file.uri });
+      p.play();
+      playerRef.current = p;
+    } catch (e: any) {
+      Alert.alert('Play Error', e?.message || 'Could not play this voice note.');
+    }
+  };
+
   const saveJournalNote = async () => {
     if (!coupleId || !userId) return;
-    if (!noteText.trim()) {
-      Alert.alert('Empty Note', 'Write something first.');
+    if (!noteText.trim() && !noteAudio) {
+      Alert.alert('Empty Note', 'Write something or record a voice note first.');
       return;
     }
     try {
@@ -467,9 +565,13 @@ export default function CycleScreen({
         shared: false,
         sharedId: '',
         createdAt: new Date().toISOString(),
+        audioBase64: noteAudio?.base64 || '',
+        audioExt: noteAudio?.ext || '',
+        audioDur: noteAudio?.dur || 0,
       });
       setNoteText('');
       setNoteMood('');
+      setNoteAudio(null);
     } catch (e: any) {
       Alert.alert('Save Error', e?.message || 'Could not save note.');
     }
@@ -492,6 +594,9 @@ export default function CycleScreen({
           text: note.text,
           mood: note.mood || '',
           createdAt: note.createdAt || new Date().toISOString(),
+          audioBase64: note.audioBase64 || '',
+          audioExt: note.audioExt || '',
+          audioDur: note.audioDur || 0,
         });
         await updateDoc(doc(db, 'couples', coupleId, 'mweziJournal', note.id), {
           shared: true,
@@ -848,7 +953,19 @@ export default function CycleScreen({
             </Text>
             {sharedNotes.map((n) => (
               <View key={n.id} style={[styles.noteBox, { borderColor: colors.border }]}>
-                <Text style={[styles.body, { color: colors.inputText }]}>{n.text}</Text>
+                {!!n.text && <Text style={[styles.body, { color: colors.inputText }]}>{n.text}</Text>}
+                {!!n.audioBase64 && (
+                  <TouchableOpacity
+                    style={[styles.outlineBtn, { borderColor: colors.border, alignSelf: 'flex-start', paddingVertical: 6, paddingHorizontal: 10, marginBottom: 4 }]}
+                    onPress={() => playVoiceNote(n)}
+                  >
+                    <Play color={colors.primary} size={13} />
+                    <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 11, marginLeft: 5 }}>
+                      {lang === 'sw' ? 'Sikiliza sauti' : 'Play voice note'}
+                      {n.audioDur ? ` (${n.audioDur}s)` : ''}
+                    </Text>
+                  </TouchableOpacity>
+                )}
                 {!!n.mood && (
                   <Text style={[styles.tiny, { color: colors.subText }]}>
                     {Mw.moodLabel(n.mood, lang)} · {n.createdAt ? Mw.fmtShort(n.createdAt.slice(0, 10), lang) : ''}
@@ -1846,6 +1963,41 @@ export default function CycleScreen({
                   onChangeText={setNoteText}
                   multiline
                 />
+
+                {/* Voice note: record a short private clip */}
+                {noteAudio ? (
+                  <View style={[styles.reportBox, { backgroundColor: colors.background, borderColor: colors.border, flexDirection: 'row', alignItems: 'center' }]}>
+                    <Mic color={colors.primary} size={14} />
+                    <Text style={{ color: colors.inputText, fontSize: 12, flex: 1, marginLeft: 6 }}>
+                      {lang === 'sw' ? 'Sauti iko tayari' : 'Voice note ready'} · {noteAudio.dur}s
+                    </Text>
+                    <TouchableOpacity onPress={() => setNoteAudio(null)}>
+                      <Trash2 color="#E53E3E" size={16} />
+                    </TouchableOpacity>
+                  </View>
+                ) : (
+                  <TouchableOpacity
+                    style={[
+                      styles.outlineBtn,
+                      { borderColor: recorderState.isRecording ? '#E53E3E' : colors.border, marginBottom: 10 },
+                    ]}
+                    onPress={recorderState.isRecording ? stopVoiceNote : startVoiceNote}
+                  >
+                    {recorderState.isRecording ? (
+                      <Square color="#E53E3E" size={14} />
+                    ) : (
+                      <Mic color={colors.primary} size={14} />
+                    )}
+                    <Text style={{ color: recorderState.isRecording ? '#E53E3E' : colors.primary, fontWeight: '800', fontSize: 12, marginLeft: 6 }}>
+                      {recorderState.isRecording
+                        ? `${lang === 'sw' ? 'Simamisha' : 'Stop recording'} (${Math.round((recorderState.durationMillis || 0) / 1000)}s)`
+                        : lang === 'sw'
+                        ? 'Rekodi sauti (chini ya sekunde 25)'
+                        : 'Record voice note (under 25 seconds)'}
+                    </Text>
+                  </TouchableOpacity>
+                )}
+
                 <TouchableOpacity
                   style={[styles.primaryBtn, { backgroundColor: colors.primary }]}
                   onPress={saveJournalNote}
@@ -1947,7 +2099,19 @@ export default function CycleScreen({
                 ) : (
                   journal.map((n) => (
                     <View key={n.id} style={[styles.noteBox, { borderColor: colors.border }]}>
-                      <Text style={[styles.body, { color: colors.inputText }]}>{n.text}</Text>
+                      {!!n.text && <Text style={[styles.body, { color: colors.inputText }]}>{n.text}</Text>}
+                      {!!n.audioBase64 && (
+                        <TouchableOpacity
+                          style={[styles.outlineBtn, { borderColor: colors.border, alignSelf: 'flex-start', paddingVertical: 6, paddingHorizontal: 10, marginTop: 4 }]}
+                          onPress={() => playVoiceNote(n)}
+                        >
+                          <Play color={colors.primary} size={13} />
+                          <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 11, marginLeft: 5 }}>
+                            {lang === 'sw' ? 'Sikiliza sauti' : 'Play voice note'}
+                            {n.audioDur ? ` (${n.audioDur}s)` : ''}
+                          </Text>
+                        </TouchableOpacity>
+                      )}
                       <Text style={[styles.tiny, { color: colors.subText, marginTop: 4 }]}>
                         {n.mood ? `${Mw.moodLabel(n.mood, lang)} · ` : ''}
                         {n.createdAt ? Mw.fmtShort(n.createdAt.slice(0, 10), lang) : ''}

@@ -63,6 +63,9 @@ export interface JournalNote {
   shared?: boolean;
   sharedId?: string;
   createdAt: string;
+  audioBase64?: string;
+  audioExt?: string;
+  audioDur?: number;
 }
 
 export interface SharedNote {
@@ -71,6 +74,9 @@ export interface SharedNote {
   text: string;
   mood?: string;
   createdAt: string;
+  audioBase64?: string;
+  audioExt?: string;
+  audioDur?: number;
 }
 
 export const DEFAULT_PROFILE: MweziProfile = {

@@ -1,7 +1,7 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { initializeAuth, getAuth } from '@firebase/auth';
 import * as FirebaseAuth from '@firebase/auth';
-import { getFirestore } from 'firebase/firestore';
+import { getFirestore, initializeFirestore, persistentLocalCache } from 'firebase/firestore';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const firebaseConfig = {
@@ -28,4 +28,12 @@ try {
 }
 
 export { auth };
-export const db = getFirestore(app);
+
+// Keep a local cache so the app can read and queue writes without internet.
+let database: ReturnType<typeof getFirestore>;
+try {
+  database = initializeFirestore(app, { localCache: persistentLocalCache() });
+} catch {
+  database = getFirestore(app);
+}
+export const db = database;
