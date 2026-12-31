@@ -201,9 +201,9 @@ export default function AuthScreen({
 
       const devCoupleId = 'DEVSPC';
       const coupleRef = doc(db, 'couples', devCoupleId);
-      // Read first. A transaction get on a missing doc is denied by rules.
-      const existing = await getDoc(coupleRef);
-      if (!existing.exists()) {
+      // Rules deny reads of a doc that does not exist yet, so try to create
+      // the space first. If it already exists, verify that we own it.
+      try {
         await setDoc(coupleRef, {
           coupleId: devCoupleId,
           ownerId: uid,
@@ -212,8 +212,12 @@ export default function AuthScreen({
           isDev: true,
           createdAt: new Date().toISOString(),
         });
-      } else if (existing.data().ownerId !== uid) {
-        throw new Error('DEV_SPACE_TAKEN');
+      } catch (createError: any) {
+        if (createError?.code !== 'permission-denied') throw createError;
+        const existing = await getDoc(coupleRef);
+        if (!existing.exists() || existing.data().ownerId !== uid) {
+          throw new Error('DEV_SPACE_TAKEN');
+        }
       }
       await setDoc(
         doc(db, 'users', uid),
