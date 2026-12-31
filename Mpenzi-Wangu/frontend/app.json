@@ -40,6 +40,14 @@
       "expo-asset",
       "expo-sharing",
       [
+        "expo-notifications",
+        {
+          "icon": "./assets/icon.png",
+          "color": "#FF6B8B",
+          "defaultChannel": "calls"
+        }
+      ],
+      [
         "expo-alternate-app-icons",
         [
           {

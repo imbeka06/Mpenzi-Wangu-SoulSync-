@@ -32,6 +32,7 @@ import { db } from '../lib/firebase';
 import { useTheme } from '../context/ThemeContext';
 import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
 import { getRTC } from '../lib/webrtc';
+import { sendIncomingCallPush } from '../lib/notifications';
 
 export interface ActiveCallInfo {
   callType: 'Voice' | 'Video';
@@ -405,6 +406,14 @@ export default function CallOverlay({
         updateDoc(callDocRef, { callerCandidates: arrayUnion(...buffered) }).catch(() => {});
       }
       listenToCallDoc();
+      // Push alert so the partner's phone rings even when the app is closed.
+      sendIncomingCallPush({
+        coupleId,
+        callerId: userId,
+        callerName: myName || 'Your Mpenzi',
+        callType,
+        callId,
+      }).catch(() => {});
     } catch (e: any) {
       setErrorText(e?.message || 'Could not start the call. Check microphone and camera permissions.');
       setPhase('unavailable');

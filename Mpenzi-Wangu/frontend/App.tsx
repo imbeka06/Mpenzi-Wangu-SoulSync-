@@ -18,6 +18,7 @@ import SweetNotesScreen from './src/screens/SweetNotesScreen';
 import GalleryScreen from './src/screens/GalleryScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
 import CallOverlay, { ActiveCallInfo } from './src/components/CallOverlay';
+import { registerPushToken, setupNotifications } from './src/lib/notifications';
 
 type Tab = 'home' | 'chat' | 'cycle' | 'sweetNotes' | 'gallery' | 'music' | 'sos' | 'settings';
 
@@ -67,6 +68,14 @@ function MainApp() {
     );
     return unsub;
   }, [session?.coupleId, session?.userId]);
+
+  // Ask for notification permission and save this phone's push token so calls
+  // can ring even when the app is closed.
+  useEffect(() => {
+    if (!session) return;
+    setupNotifications();
+    registerPushToken(session.userId, session.coupleId).catch(() => {});
+  }, [session?.userId, session?.coupleId]);
 
   // Watch the call document so the partner's phone shows the incoming call card.
   useEffect(() => {

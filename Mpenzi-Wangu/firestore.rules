@@ -73,6 +73,11 @@ service cloud.firestore {
       match /musicRoom/{docId} { allow read, write: if isMember(coupleId); }
       match /musicWall/{docId} { allow read, write: if isMember(coupleId); }
       match /activeCall/{docId} { allow read, write: if isMember(coupleId); }
+      // Expo push token of each partner's phone, for incoming call alerts.
+      match /pushTokens/{uid} {
+        allow read: if isMember(coupleId);
+        allow write: if isMember(coupleId) && uid == request.auth.uid;
+      }
       match /cycle/{docId} { allow read, write: if isMember(coupleId); }
       match /settings/{docId} { allow read, write: if isMember(coupleId); }
       match /sweetNotes/{docId} { allow read, write: if isMember(coupleId); }
