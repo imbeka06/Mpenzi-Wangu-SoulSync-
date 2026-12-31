@@ -11,7 +11,11 @@ import {
   ScrollView,
   ActivityIndicator,
 } from 'react-native';
-import { createUserWithEmailAndPassword, signInWithEmailAndPassword } from '@firebase/auth';
+import {
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  sendPasswordResetEmail,
+} from '@firebase/auth';
 import { doc, getDoc, setDoc, runTransaction } from 'firebase/firestore';
 import { auth, db } from '../lib/firebase';
 import { useTheme } from '../context/ThemeContext';
@@ -48,8 +52,25 @@ const authErrorMessage = (error: any): string => {
       return 'Please enter a valid email address.';
     case 'auth/weak-password':
       return 'Password must be at least 6 characters.';
+    case 'auth/too-many-requests':
+      return 'Too many tries. Wait a bit, then try again.';
     default:
       return error?.message || 'Something went wrong. Please try again.';
+  }
+};
+
+const resetErrorMessage = (error: any): string => {
+  switch (error?.code) {
+    case 'auth/invalid-email':
+      return 'Please enter a valid email address.';
+    case 'auth/missing-email':
+      return 'Please enter your email address.';
+    case 'auth/too-many-requests':
+      return 'Too many tries. Wait a bit, then try again.';
+    case 'auth/user-not-found':
+      return 'No account uses this email address.';
+    default:
+      return error?.message || 'Could not send the reset email. Please try again.';
   }
 };
 
@@ -65,6 +86,7 @@ export default function AuthScreen({
   const [code, setCode] = useState('');
   const [gender, setGender] = useState<Gender | ''>('');
   const [busy, setBusy] = useState(false);
+  const [showReset, setShowReset] = useState(false);
 
   // Load the couple code from the user profile after login.
   const finishLogin = async (uid: string) => {
@@ -223,6 +245,26 @@ export default function AuthScreen({
     }
   };
 
+  const handleSendReset = async () => {
+    if (!email.trim()) {
+      Alert.alert('Missing Email', 'Please enter your email address.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await sendPasswordResetEmail(auth, email.trim());
+      setShowReset(false);
+      Alert.alert(
+        'Reset Email Sent',
+        'Check your email. Tap the link to set a new password. Then come back and log in.'
+      );
+    } catch (error: any) {
+      Alert.alert('Reset Error', resetErrorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleSubmit = async () => {
     if (mode !== 'join' && (!email.trim() || !password)) {
       Alert.alert('Missing Fields', 'Please enter your email and password.');
@@ -263,6 +305,61 @@ export default function AuthScreen({
 
   const buttonLabel =
     mode === 'login' ? 'Log In' : mode === 'create' ? 'Create Our Space' : 'Join Space';
+
+  if (showReset) {
+    return (
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={[styles.container, { backgroundColor: colors.background }]}
+      >
+        <ScrollView
+          contentContainerStyle={styles.scrollContainer}
+          keyboardShouldPersistTaps="handled"
+        >
+          <View style={[styles.card, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
+            <Text style={[styles.title, { color: colors.headerText }]}>Reset Password</Text>
+            <Text style={[styles.subtitle, { color: colors.subText }]}>
+              Enter your email. We will send you a link to set a new password.
+            </Text>
+            <TextInput
+              style={[
+                styles.input,
+                {
+                  backgroundColor: colors.background,
+                  borderColor: colors.border,
+                  color: colors.inputText,
+                },
+              ]}
+              placeholder="Email address"
+              placeholderTextColor={colors.subText}
+              value={email}
+              onChangeText={setEmail}
+              keyboardType="email-address"
+              autoCapitalize="none"
+            />
+            <TouchableOpacity
+              style={[styles.button, { backgroundColor: colors.primary }, busy && { opacity: 0.7 }]}
+              onPress={handleSendReset}
+              disabled={busy}
+            >
+              {busy ? (
+                <ActivityIndicator color="#FFF" />
+              ) : (
+                <Text style={styles.buttonText}>Send Reset Email</Text>
+              )}
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.resetBack}
+              onPress={() => setShowReset(false)}
+              disabled={busy}
+            >
+              <Text style={[styles.resetBackText, { color: colors.primary }]}>Back to Log In</Text>
+            </TouchableOpacity>
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    );
+  }
 
   return (
     <KeyboardAvoidingView
@@ -348,6 +445,17 @@ export default function AuthScreen({
             onChangeText={setPassword}
             secureTextEntry
           />
+
+          {mode === 'login' && (
+            <TouchableOpacity
+              style={styles.forgotLink}
+              onPress={() => setShowReset(true)}
+            >
+              <Text style={[styles.forgotLinkText, { color: colors.primary }]}>
+                Forgot password?
+              </Text>
+            </TouchableOpacity>
+          )}
 
           {mode !== 'login' && (
             <View style={{ marginBottom: 12 }}>
@@ -480,6 +588,10 @@ const styles = StyleSheet.create({
   hint: { fontSize: 11, marginBottom: 14, textAlign: 'center' },
   button: { padding: 15, borderRadius: 14, alignItems: 'center' },
   buttonText: { color: '#FFF', fontWeight: '800', fontSize: 15 },
+  forgotLink: { alignSelf: 'flex-end', marginTop: -4, marginBottom: 12 },
+  forgotLinkText: { fontSize: 12, fontWeight: '700' },
+  resetBack: { marginTop: 12, alignItems: 'center' },
+  resetBackText: { fontSize: 13, fontWeight: '700' },
   devButton: {
     marginTop: 12,
     paddingVertical: 10,
