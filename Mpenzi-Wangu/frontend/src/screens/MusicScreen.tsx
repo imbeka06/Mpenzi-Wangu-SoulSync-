@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -25,12 +25,46 @@ import {
   ChevronLeft,
   Disc,
   PlusCircle,
+  Square,
+  Trash2,
 } from 'lucide-react-native';
 import YoutubePlayer from 'react-native-youtube-iframe';
 import { WebView } from 'react-native-webview';
+import {
+  useAudioRecorder,
+  useAudioRecorderState,
+  type RecordingOptions,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+} from 'expo-audio';
+import { File } from 'expo-file-system';
 import { doc, onSnapshot, setDoc, collection, addDoc, query, orderBy, serverTimestamp } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useTheme } from '../context/ThemeContext';
+
+// Short low bit rate voice jingles stored in chat messages.
+const JINGLE_MAX_B64 = 800000;
+const JINGLE_MAX_SECONDS = 60;
+const JINGLE_RECORDING_OPTIONS: RecordingOptions = {
+  extension: '.m4a',
+  sampleRate: 44100,
+  numberOfChannels: 1,
+  bitRate: 32000,
+  android: {
+    extension: '.m4a',
+    outputFormat: 'mpeg4',
+    audioEncoder: 'aac',
+  },
+  ios: {
+    extension: '.m4a',
+    outputFormat: 'aac ',
+    audioQuality: 64,
+  },
+  web: {
+    mimeType: 'audio/webm',
+    bitsPerSecond: 32000,
+  },
+};
 
 export default function MusicScreen({
   coupleId = '',
@@ -71,8 +105,17 @@ export default function MusicScreen({
   const [wallSongNote, setWallSongNote] = useState('');
 
   // Voice Jingle Input
-  const [isRecording, setIsRecording] = useState(false);
   const [jingleNote, setJingleNote] = useState('');
+  const [jingleAudio, setJingleAudio] = useState<{ base64: string; ext: string; dur: number } | null>(null);
+  const [sendingJingle, setSendingJingle] = useState(false);
+  const jingleRecorder = useAudioRecorder(JINGLE_RECORDING_OPTIONS);
+  const jingleState = useAudioRecorderState(jingleRecorder, 250);
+  const jingleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isPlayingRef = useRef(false);
+
+  useEffect(() => {
+    isPlayingRef.current = isPlaying;
+  }, [isPlaying]);
 
   // 1. Real-time Firestore Sync for Jam Room Session
   useEffect(() => {
@@ -259,27 +302,81 @@ export default function MusicScreen({
     }
   };
 
+  // Record a real voice jingle with the phone microphone.
+  const startJingleRecording = async () => {
+    try {
+      const perm = await requestRecordingPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert('Microphone', 'Allow microphone access to record a voice jingle.');
+        return;
+      }
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      await jingleRecorder.prepareToRecordAsync();
+      jingleRecorder.record();
+      if (jingleTimerRef.current) clearTimeout(jingleTimerRef.current);
+      jingleTimerRef.current = setTimeout(() => {
+        stopJingleRecording();
+      }, JINGLE_MAX_SECONDS * 1000);
+    } catch (e: any) {
+      Alert.alert('Record Error', e?.message || 'Could not start recording.');
+    }
+  };
+
+  const stopJingleRecording = async () => {
+    try {
+      if (jingleTimerRef.current) {
+        clearTimeout(jingleTimerRef.current);
+        jingleTimerRef.current = null;
+      }
+      await jingleRecorder.stop();
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+      const uri = jingleRecorder.uri;
+      if (!uri) throw new Error('No recording file.');
+      const file = new File(uri);
+      const base64 = await file.base64();
+      if (base64.length > JINGLE_MAX_B64) {
+        Alert.alert('Jingle too long', 'Keep the voice jingle under 1 minute so it can be saved.');
+        return;
+      }
+      const rawExt = uri.split('.').pop()?.toLowerCase() || 'm4a';
+      const ext = /^[a-z0-9]{2,5}$/.test(rawExt) ? rawExt : 'm4a';
+      const dur = Math.max(1, Math.round((jingleState.durationMillis || 0) / 1000));
+      setJingleAudio({ base64, ext, dur });
+    } catch (e: any) {
+      Alert.alert('Record Error', e?.message || 'Could not save recording.');
+    }
+  };
+
   // Send Voice Jingle Directly into Partner's Chat
   const handleSendVoiceJingleToChat = async () => {
     if (!coupleId) return;
-
+    if (!jingleAudio && !jingleNote.trim()) {
+      Alert.alert('Empty Jingle', 'Record a voice note or write a short note first.');
+      return;
+    }
+    setSendingJingle(true);
     try {
       await addDoc(collection(db, 'couples', coupleId, 'messages'), {
         senderId: userId,
-        text: `🎙️ Love Voice Jingle: "${jingleNote || 'Listen to my heart note! 💕'}"`,
-        audioUrl: 'https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3',
+        text: `🎙️ Love Voice Jingle${jingleNote.trim() ? `: "${jingleNote.trim()}"` : ''}`,
+        audioBase64: jingleAudio?.base64 || '',
+        audioExt: jingleAudio?.ext || '',
+        audioDur: jingleAudio?.dur || 0,
         createdAt: serverTimestamp(),
         type: 'voiceNote',
       });
 
       Alert.alert(
         'Jingle Sent! 💌',
-        'Delivered directly to your chat! Both you and your partner can now listen to it in the Talk section.'
+        'Delivered to your chat. Both of you can play it in the Talk section.'
       );
       setJingleNote('');
+      setJingleAudio(null);
       setActiveTab('hub');
     } catch (e: any) {
       Alert.alert('Error', e.message);
+    } finally {
+      setSendingJingle(false);
     }
   };
 
@@ -425,7 +522,23 @@ export default function MusicScreen({
                 key={`yt-${youtubeVideoId}`}
                 videoId={youtubeVideoId}
                 onChangeState={(state: string) => {
-                  if (state === 'ended') { setIsPlaying(false); if (coupleId) setDoc(doc(db, 'couples', coupleId, 'musicRoom', 'session'), { isPlaying: false, updatedAt: new Date().toISOString() }, { merge: true }).catch(() => {}); }
+                  const syncPlay = (playing: boolean) => {
+                    setIsPlaying(playing);
+                    if (coupleId) {
+                      setDoc(
+                        doc(db, 'couples', coupleId, 'musicRoom', 'session'),
+                        { isPlaying: playing, updatedAt: new Date().toISOString() },
+                        { merge: true }
+                      ).catch(() => {});
+                    }
+                  };
+                  if (state === 'ended') {
+                    syncPlay(false);
+                  } else if (state === 'playing' && !isPlayingRef.current) {
+                    syncPlay(true);
+                  } else if (state === 'paused' && isPlayingRef.current) {
+                    syncPlay(false);
+                  }
                 }}
               />
             </View>
@@ -596,19 +709,41 @@ export default function MusicScreen({
             onChangeText={setJingleNote}
           />
 
+          {jingleAudio ? (
+            <View style={[styles.jingleReadyBox, { backgroundColor: colors.background, borderColor: colors.border }]}>
+              <Mic color={colors.primary} size={16} />
+              <Text style={{ color: colors.inputText, fontSize: 12, fontWeight: '700', flex: 1, marginLeft: 8 }}>
+                Voice jingle ready · {jingleAudio.dur}s
+              </Text>
+              <TouchableOpacity onPress={() => setJingleAudio(null)}>
+                <Trash2 color="#E53E3E" size={16} />
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <TouchableOpacity
+              style={[
+                styles.recordBtn,
+                { backgroundColor: jingleState.isRecording ? '#E53E3E' : colors.primary, opacity: sendingJingle ? 0.6 : 1 },
+              ]}
+              onPress={jingleState.isRecording ? stopJingleRecording : startJingleRecording}
+              disabled={sendingJingle}
+            >
+              {jingleState.isRecording ? <Square color="#FFF" size={20} /> : <Mic color="#FFF" size={24} />}
+              <Text style={styles.recordText}>
+                {jingleState.isRecording
+                  ? `Stop Recording (${Math.round((jingleState.durationMillis || 0) / 1000)}s)`
+                  : 'Record Voice Jingle (up to 1 minute)'}
+              </Text>
+            </TouchableOpacity>
+          )}
+
           <TouchableOpacity
-            style={[styles.recordBtn, { backgroundColor: isRecording ? '#E53E3E' : colors.primary }]}
-            onPress={() => {
-              setIsRecording(!isRecording);
-              if (!isRecording) {
-                Alert.alert('Recording Started 🎙️', 'Speak your love message now...');
-              } else {
-                handleSendVoiceJingleToChat();
-              }
-            }}
+            style={[styles.recordBtn, { backgroundColor: colors.primary, marginTop: 10, opacity: sendingJingle ? 0.6 : 1 }]}
+            onPress={handleSendVoiceJingleToChat}
+            disabled={sendingJingle}
           >
-            <Mic color="#FFF" size={24} />
-            <Text style={styles.recordText}>{isRecording ? 'Stop & Deliver to Chat 💕' : 'Hold to Record Voice Jingle'}</Text>
+            <Send color="#FFF" size={18} />
+            <Text style={styles.recordText}>{sendingJingle ? 'Sending...' : 'Send Jingle to Chat 💌'}</Text>
           </TouchableOpacity>
         </View>
       )}
@@ -670,5 +805,6 @@ const styles = StyleSheet.create({
   songNoteText: { fontSize: 12, fontStyle: 'italic' },
 
   recordBtn: { flexDirection: 'row', alignItems: 'center', paddingVertical: 16, paddingHorizontal: 22, borderRadius: 25, gap: 10, marginTop: 10 },
+  jingleReadyBox: { flexDirection: 'row', alignItems: 'center', padding: 12, borderRadius: 14, borderWidth: 1, width: '100%' },
   recordText: { color: '#FFF', fontWeight: '800', fontSize: 14 },
 });

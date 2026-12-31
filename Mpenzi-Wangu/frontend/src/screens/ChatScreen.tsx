@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -9,6 +9,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
+  Alert,
 } from 'react-native';
 import {
   collection,
@@ -18,10 +19,33 @@ import {
   onSnapshot,
   serverTimestamp,
 } from 'firebase/firestore';
-import { Send, Phone, Video, Smile } from 'lucide-react-native';
+import { Send, Phone, Video, Smile, Play } from 'lucide-react-native';
+import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
+import { File, Paths } from 'expo-file-system';
 import { db } from '../lib/firebase';
 import { useTheme } from '../context/ThemeContext';
 import CallOverlay from '../components/CallOverlay';
+
+// Decode a base64 voice note into bytes so it can play from a temp file.
+const B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const decodeBase64 = (b64: string): Uint8Array => {
+  const clean = b64.replace(/[^A-Za-z0-9+/]/g, '');
+  const out = new Uint8Array(Math.floor((clean.length * 3) / 4));
+  let p = 0;
+  let buffer = 0;
+  let bits = 0;
+  for (let i = 0; i < clean.length; i++) {
+    const v = B64_CHARS.indexOf(clean[i]);
+    if (v < 0) continue;
+    buffer = (buffer << 6) | v;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out[p++] = (buffer >> bits) & 0xff;
+    }
+  }
+  return out.slice(0, p);
+};
 
 const EMOJI_CATEGORIES = {
   Love: ['💕', '💖', '🥰', '❤️', '💌', '🌹', '💋', '💍'],
@@ -50,6 +74,34 @@ export default function ChatScreen({
   // Call Overlay State
   const [isCallOpen, setIsCallOpen] = useState(false);
   const [activeCallType, setActiveCallType] = useState<'Voice' | 'Video'>('Voice');
+
+  // Voice note playback
+  const playerRef = useRef<any>(null);
+  const [playingId, setPlayingId] = useState('');
+
+  const playMessageAudio = async (item: any) => {
+    if (!item?.audioBase64) return;
+    try {
+      if (playerRef.current) {
+        try {
+          playerRef.current.remove?.();
+        } catch {}
+        playerRef.current = null;
+      }
+      const ext = item.audioExt || 'm4a';
+      const file = new File(Paths.cache, `chat-voice-${item.id}-${Date.now()}.${ext}`);
+      if (file.exists) file.delete();
+      file.create();
+      await file.write(decodeBase64(item.audioBase64));
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+      const p = createAudioPlayer({ uri: file.uri });
+      p.play();
+      playerRef.current = p;
+      setPlayingId(item.id);
+    } catch (e: any) {
+      Alert.alert('Play Error', e?.message || 'Could not play this voice note.');
+    }
+  };
 
   // Listen to Firestore Real-Time Chat Messages
   useEffect(() => {
@@ -156,15 +208,32 @@ export default function ChatScreen({
                     },
               ]}
             >
-              <Text
-                style={{
-                  color: isMe ? '#FFFFFF' : colors.inputText,
-                  fontSize: 15,
-                  fontWeight: '500',
-                }}
-              >
-                {item.text}
-              </Text>
+              {!!item.audioBase64 && (
+                <TouchableOpacity
+                  style={[
+                    styles.voiceRow,
+                    { backgroundColor: isMe ? 'rgba(255,255,255,0.22)' : colors.background },
+                  ]}
+                  onPress={() => playMessageAudio(item)}
+                >
+                  <Play color={isMe ? '#FFF' : colors.primary} size={14} />
+                  <Text style={{ color: isMe ? '#FFF' : colors.primary, fontWeight: '800', fontSize: 12, marginLeft: 6 }}>
+                    {playingId === item.id ? 'Playing voice note' : 'Play voice note'}
+                    {item.audioDur ? ` (${item.audioDur}s)` : ''}
+                  </Text>
+                </TouchableOpacity>
+              )}
+              {!!item.text && (
+                <Text
+                  style={{
+                    color: isMe ? '#FFFFFF' : colors.inputText,
+                    fontSize: 15,
+                    fontWeight: '500',
+                  }}
+                >
+                  {item.text}
+                </Text>
+              )}
             </View>
           );
         }}
@@ -299,6 +368,7 @@ const styles = StyleSheet.create({
     marginVertical: 4,
     maxWidth: '80%',
   },
+  voiceRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 7, paddingHorizontal: 10, borderRadius: 12, marginBottom: 6, alignSelf: 'flex-start' },
   inputBar: {
     flexDirection: 'row',
     alignItems: 'center',
