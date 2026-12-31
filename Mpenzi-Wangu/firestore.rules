@@ -77,6 +77,15 @@ service cloud.firestore {
       match /settings/{docId} { allow read, write: if isMember(coupleId); }
       match /sweetNotes/{docId} { allow read, write: if isMember(coupleId); }
       match /mwezi/{docId} { allow read, write: if isMember(coupleId); }
+      // Mwezi profiles are one per person: both partners can read each other's
+      // shared settings, but only the owner writes their own profile.
+      match /mweziProfiles/{ownerId} {
+        allow read: if isMember(coupleId);
+        allow create, update: if isMember(coupleId)
+          && ownerId == request.auth.uid
+          && request.resource.data.ownerId == request.auth.uid;
+        allow delete: if isMember(coupleId) && ownerId == request.auth.uid;
+      }
       match /mweziPeriods/{docId} { allow read, write: if isMember(coupleId); }
       match /mweziLogs/{docId} { allow read, write: if isMember(coupleId); }
 

@@ -61,8 +61,11 @@ import {
 import { db } from '../lib/firebase';
 import { useTheme } from '../context/ThemeContext';
 import * as Mw from '../lib/mwezi';
+import { genderOf } from '../lib/gender';
 
 type Tab = 'calendar' | 'log' | 'insights' | 'journal' | 'learn' | 'sos';
+type RawPeriod = Mw.PeriodEntry & { docId?: string; ownerId?: string };
+type RawLog = Mw.DayLog & { docId?: string; ownerId?: string };
 
 const SHARE_ITEMS: { key: Mw.ShareKey; en: string; sw: string }[] = [
   { key: 'phase', en: 'Current phase', sw: 'Awamu ya sasa' },
@@ -151,9 +154,15 @@ export default function CycleScreen({
 
   const today = Mw.toDateString(new Date());
 
-  const [profile, setProfile] = useState<Mw.MweziProfile>(Mw.DEFAULT_PROFILE);
-  const [periods, setPeriods] = useState<Mw.PeriodEntry[]>([]);
-  const [logs, setLogs] = useState<Record<string, Mw.DayLog>>({});
+  // Mwezi Care is per person now: two women in one space each have their own
+  // cycle, and a man has no cycle. Old single-profile data still loads.
+  const [myProfile, setMyProfile] = useState<Mw.MweziProfile | null>(null);
+  const [partnerProfile, setPartnerProfile] = useState<Mw.MweziProfile | null>(null);
+  const [legacyProfile, setLegacyProfile] = useState<Mw.MweziProfile | null>(null);
+  const [members, setMembers] = useState<string[]>([]);
+  const [genders, setGenders] = useState<Record<string, string>>({});
+  const [rawPeriods, setRawPeriods] = useState<RawPeriod[]>([]);
+  const [rawLogs, setRawLogs] = useState<Record<string, RawLog>>({});
   const [journal, setJournal] = useState<Mw.JournalNote[]>([]);
   const [sharedNotes, setSharedNotes] = useState<Mw.SharedNote[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -254,41 +263,135 @@ export default function CycleScreen({
     }
   };
 
+  // ---- Couple members and genders -----------------------------------------
+
+  useEffect(() => {
+    if (!coupleId) return;
+    const unsub = onSnapshot(
+      doc(db, 'couples', coupleId),
+      (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data();
+        setMembers(Array.isArray(data.members) ? data.members : []);
+        setGenders(data.genders || {});
+      },
+      () => {}
+    );
+    return unsub;
+  }, [coupleId]);
+
+  // Old shared Mwezi profile. Kept as a read fallback so existing spaces keep
+  // their data. New writes go to each person's own profile document.
+  useEffect(() => {
+    if (!coupleId) return;
+    const unsub = onSnapshot(
+      doc(db, 'couples', coupleId, 'mwezi', 'profile'),
+      (snap) => {
+        if (snap.exists()) {
+          const d = snap.data() as Partial<Mw.MweziProfile>;
+          setLegacyProfile({
+            ...Mw.DEFAULT_PROFILE,
+            ...d,
+            share: { ...Mw.DEFAULT_PROFILE.share, ...(d.share || {}) },
+          });
+        } else {
+          setLegacyProfile(null);
+        }
+      },
+      () => {}
+    );
+    return unsub;
+  }, [coupleId]);
+
+  const partnerId = members.find((m) => m !== userId) || '';
+  const legacyOwner = legacyProfile?.ownerId || '';
+  // Data written before this update has no owner. Give it to the female
+  // member (or the old profile owner), so it stays with the right person.
+  const legacyFallbackOwner =
+    legacyOwner || members.find((m) => genders[m] === 'female') || userId || '';
+
+  const myGender: 'male' | 'female' = (genderOf(genders[userId]) ||
+    (legacyOwner && legacyOwner !== userId ? 'male' : 'female')) as 'male' | 'female';
+  const partnerGender: 'male' | 'female' | '' = partnerId
+    ? ((genderOf(genders[partnerId]) ||
+        (myGender === 'male' ? 'female' : 'male')) as 'male' | 'female')
+    : '';
+
+  const profile: Mw.MweziProfile =
+    myProfile ||
+    (legacyProfile && (!legacyOwner || legacyOwner === userId) ? legacyProfile : null) ||
+    Mw.DEFAULT_PROFILE;
+
+  const partnerProfileValue: Mw.MweziProfile =
+    partnerProfile ||
+    (legacyProfile && legacyOwner && legacyOwner === partnerId ? legacyProfile : null) ||
+    Mw.DEFAULT_PROFILE;
+
   // ---- Firestore listeners ------------------------------------------------
 
   useEffect(() => {
     if (!coupleId) return;
     const unsubs: (() => void)[] = [];
 
-    unsubs.push(
-      onSnapshot(
-        doc(db, 'couples', coupleId, 'mwezi', 'profile'),
-        (snap) => {
-          if (snap.exists()) {
-            const data = snap.data() as Partial<Mw.MweziProfile>;
-            setProfile({
-              ...Mw.DEFAULT_PROFILE,
-              ...data,
-              share: { ...Mw.DEFAULT_PROFILE.share, ...(data.share || {}) },
-            });
-            if (typeof data.packCost === 'number') setPackCostText(data.packCost ? String(data.packCost) : '');
-          }
-          setLoaded(true);
-        },
-        () => setLoaded(true)
-      )
-    );
+    if (userId) {
+      unsubs.push(
+        onSnapshot(
+          doc(db, 'couples', coupleId, 'mweziProfiles', userId),
+          (snap) => {
+            if (snap.exists()) {
+              const data = snap.data() as Partial<Mw.MweziProfile>;
+              setMyProfile({
+                ...Mw.DEFAULT_PROFILE,
+                ...data,
+                share: { ...Mw.DEFAULT_PROFILE.share, ...(data.share || {}) },
+              });
+              if (typeof data.packCost === 'number') {
+                setPackCostText(data.packCost ? String(data.packCost) : '');
+              }
+            }
+            setLoaded(true);
+          },
+          () => setLoaded(true)
+        )
+      );
+    }
+
+    if (partnerId) {
+      unsubs.push(
+        onSnapshot(
+          doc(db, 'couples', coupleId, 'mweziProfiles', partnerId),
+          (snap) => {
+            if (snap.exists()) {
+              const data = snap.data() as Partial<Mw.MweziProfile>;
+              setPartnerProfile({
+                ...Mw.DEFAULT_PROFILE,
+                ...data,
+                share: { ...Mw.DEFAULT_PROFILE.share, ...(data.share || {}) },
+              });
+            } else {
+              setPartnerProfile(null);
+            }
+          },
+          () => {}
+        )
+      );
+    }
 
     unsubs.push(
       onSnapshot(
         collection(db, 'couples', coupleId, 'mweziPeriods'),
         (snap) => {
-          const list: Mw.PeriodEntry[] = snap.docs.map((d) => ({
-            startDate: (d.data().startDate as string) || d.id,
-            endDate: d.data().endDate,
-            flow: d.data().flow,
-          }));
-          setPeriods(list);
+          const list: RawPeriod[] = snap.docs.map((d) => {
+            const data = d.data();
+            return {
+              startDate: (data.startDate as string) || d.id,
+              endDate: data.endDate,
+              flow: data.flow,
+              ownerId: (data.ownerId as string) || '',
+              docId: d.id,
+            };
+          });
+          setRawPeriods(list);
         },
         () => {}
       )
@@ -298,12 +401,14 @@ export default function CycleScreen({
       onSnapshot(
         collection(db, 'couples', coupleId, 'mweziLogs'),
         (snap) => {
-          const map: Record<string, Mw.DayLog> = {};
+          const map: Record<string, RawLog> = {};
           snap.docs.forEach((d) => {
             const data = d.data();
             const date = (data.date as string) || d.id;
-            map[date] = {
+            map[d.id] = {
               date,
+              docId: d.id,
+              ownerId: (data.ownerId as string) || '',
               symptoms: Array.isArray(data.symptoms) ? data.symptoms : [],
               mood: data.mood,
               energy: data.energy,
@@ -315,7 +420,7 @@ export default function CycleScreen({
               note: data.note,
             };
           });
-          setLogs(map);
+          setRawLogs(map);
         },
         () => {}
       )
@@ -332,6 +437,9 @@ export default function CycleScreen({
               text: d.data().text || '',
               mood: d.data().mood || '',
               createdAt: d.data().createdAt || '',
+              audioBase64: d.data().audioBase64 || '',
+              audioExt: d.data().audioExt || '',
+              audioDur: d.data().audioDur || 0,
             }))
             .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
           setSharedNotes(list);
@@ -358,6 +466,9 @@ export default function CycleScreen({
                 shared: !!d.data().shared,
                 sharedId: d.data().sharedId || '',
                 createdAt: d.data().createdAt || '',
+                audioBase64: d.data().audioBase64 || '',
+                audioExt: d.data().audioExt || '',
+                audioDur: d.data().audioDur || 0,
               }))
               .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
             setJournal(list);
@@ -368,22 +479,79 @@ export default function CycleScreen({
     }
 
     return () => unsubs.forEach((u) => u());
-  }, [coupleId, userId]);
+  }, [coupleId, userId, partnerId]);
 
-  const isOwner = !profile.ownerId || profile.ownerId === userId;
-
-  // Partner account always opens partner view.
+  // Show the old profile values when this user has no new profile document yet.
   useEffect(() => {
-    if (loaded && profile.ownerId && userId && profile.ownerId !== userId) {
-      setView('partner');
+    if (myProfile) return;
+    if (legacyProfile && (!legacyOwner || legacyOwner === userId)) {
+      if (typeof legacyProfile.packCost === 'number') {
+        setPackCostText(legacyProfile.packCost ? String(legacyProfile.packCost) : '');
+      }
     }
-  }, [loaded, profile.ownerId, userId]);
+  }, [myProfile, legacyProfile, legacyOwner, userId]);
+
+  // Male users have no menstrual cycle: Partner View opens by default.
+  useEffect(() => {
+    if (loaded && myGender === 'male') setView('partner');
+  }, [loaded, myGender]);
 
   const lang = profile.lang;
 
   // ---- Derived data -------------------------------------------------------
 
+  const periodOwnerId = (p: RawPeriod) => p.ownerId || legacyFallbackOwner;
+  const logOwnerId = (l: RawLog) => l.ownerId || legacyFallbackOwner;
+
+  const periods = useMemo(() => {
+    const map = new Map<string, RawPeriod>();
+    rawPeriods
+      .filter((p) => periodOwnerId(p) === userId)
+      .sort((a, b) => (a.ownerId ? 1 : 0) - (b.ownerId ? 1 : 0))
+      .forEach((p) => map.set(p.startDate, p));
+    return Array.from(map.values());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rawPeriods, legacyFallbackOwner, userId]);
+
+  const partnerPeriods = useMemo(() => {
+    const map = new Map<string, RawPeriod>();
+    rawPeriods
+      .filter((p) => partnerId && periodOwnerId(p) === partnerId)
+      .sort((a, b) => (a.ownerId ? 1 : 0) - (b.ownerId ? 1 : 0))
+      .forEach((p) => map.set(p.startDate, p));
+    return Array.from(map.values());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rawPeriods, legacyFallbackOwner, partnerId]);
+
+  const logs = useMemo(() => {
+    const map: Record<string, Mw.DayLog> = {};
+    Object.values(rawLogs)
+      .filter((l) => logOwnerId(l) === userId)
+      .sort((a, b) => (a.ownerId ? 1 : 0) - (b.ownerId ? 1 : 0))
+      .forEach((l) => {
+        map[l.date] = l;
+      });
+    return map;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rawLogs, legacyFallbackOwner, userId]);
+
+  const partnerLogs = useMemo(() => {
+    const map: Record<string, Mw.DayLog> = {};
+    Object.values(rawLogs)
+      .filter((l) => partnerId && logOwnerId(l) === partnerId)
+      .sort((a, b) => (a.ownerId ? 1 : 0) - (b.ownerId ? 1 : 0))
+      .forEach((l) => {
+        map[l.date] = l;
+      });
+    return map;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rawLogs, legacyFallbackOwner, partnerId]);
+
   const pred = useMemo(() => Mw.predictCycle(periods, profile, today), [periods, profile, today]);
+  const partnerPred = useMemo(
+    () => Mw.predictCycle(partnerPeriods, partnerProfileValue, today),
+    [partnerPeriods, partnerProfileValue, today]
+  );
 
   const loggedPeriodDays = useMemo(() => Mw.lastPeriodDays(periods, profile), [periods, profile]);
 
@@ -418,32 +586,30 @@ export default function CycleScreen({
   const logFor = (date: string): Mw.DayLog => logs[date] || emptyLog(date);
 
   const todayLog = logFor(today);
-  const latestLogDate = useMemo(() => {
-    const keys = Object.keys(logs).sort();
+  const latestPartnerLogDate = useMemo(() => {
+    const keys = Object.keys(partnerLogs).sort();
     return keys.length ? keys[keys.length - 1] : '';
-  }, [logs]);
-  const partnerLogDate = logs[today] ? today : latestLogDate;
-  const partnerLog = partnerLogDate ? logFor(partnerLogDate) : null;
+  }, [partnerLogs]);
+  const partnerLogDate = partnerLogs[today] ? today : latestPartnerLogDate;
+  const partnerLog = partnerLogDate
+    ? partnerLogs[partnerLogDate] || emptyLog(partnerLogDate)
+    : null;
 
   const reminder = useMemo(() => Mw.buildReminder(pred, profile, lang), [pred, profile, lang]);
 
   // ---- Writers ------------------------------------------------------------
 
   const saveProfile = async (patch: Partial<Mw.MweziProfile>) => {
-    if (!coupleId) return;
-    if (profile.ownerId && profile.ownerId !== userId) {
-      Alert.alert('Partner View', 'Only the owner of this Mwezi profile can change it.');
-      return;
-    }
+    if (!coupleId || !userId) return;
     const next: Mw.MweziProfile = {
       ...profile,
       ...patch,
-      ownerId: profile.ownerId || userId,
+      ownerId: userId,
       updatedAt: new Date().toISOString(),
     };
-    setProfile(next);
+    setMyProfile(next);
     try {
-      await setDoc(doc(db, 'couples', coupleId, 'mwezi', 'profile'), next, { merge: true });
+      await setDoc(doc(db, 'couples', coupleId, 'mweziProfiles', userId), next, { merge: true });
     } catch (e: any) {
       Alert.alert('Save Error', e?.message || 'Could not save.');
     }
@@ -454,14 +620,18 @@ export default function CycleScreen({
   };
 
   const saveLog = async (date: string, patch: Partial<Mw.DayLog>) => {
-    if (!coupleId) return;
+    if (!coupleId || !userId) return;
     const current = logFor(date);
     const next: Mw.DayLog = { ...current, ...patch, date };
-    setLogs((prev) => ({ ...prev, [date]: next }));
+    const docId = `${userId}__${date}`;
+    setRawLogs((prev) => ({
+      ...prev,
+      [docId]: { ...next, docId, ownerId: userId },
+    }));
     try {
       await setDoc(
-        doc(db, 'couples', coupleId, 'mweziLogs', date),
-        { ...next, ownerId: userId || null, updatedAt: new Date().toISOString() },
+        doc(db, 'couples', coupleId, 'mweziLogs', docId),
+        { ...next, ownerId: userId, updatedAt: new Date().toISOString() },
         { merge: true }
       );
     } catch (e: any) {
@@ -476,14 +646,16 @@ export default function CycleScreen({
   };
 
   const startPeriod = async (date: string) => {
-    if (!coupleId) return;
+    if (!coupleId || !userId) return;
     try {
+      const oldDoc = rawPeriods.find((p) => p.startDate === date && !p.ownerId);
+      const docId = oldDoc?.docId || `${userId}__${date}`;
       await setDoc(
-        doc(db, 'couples', coupleId, 'mweziPeriods', date),
+        doc(db, 'couples', coupleId, 'mweziPeriods', docId),
         {
           startDate: date,
           flow: 'medium',
-          ownerId: userId || null,
+          ownerId: userId,
           createdAt: new Date().toISOString(),
         },
         { merge: true }
@@ -513,9 +685,21 @@ export default function CycleScreen({
     }
     if (date < started.startDate) return;
     try {
+      const startedDoc = started as RawPeriod;
       await setDoc(
-        doc(db, 'couples', coupleId, 'mweziPeriods', started.startDate),
-        { startDate: started.startDate, endDate: date, updatedAt: new Date().toISOString() },
+        doc(
+          db,
+          'couples',
+          coupleId,
+          'mweziPeriods',
+          startedDoc.docId || `${userId}__${started.startDate}`
+        ),
+        {
+          startDate: started.startDate,
+          endDate: date,
+          ownerId: userId,
+          updatedAt: new Date().toISOString(),
+        },
         { merge: true }
       );
       Alert.alert(
@@ -532,7 +716,10 @@ export default function CycleScreen({
   const removePeriod = async (startDate: string) => {
     if (!coupleId) return;
     try {
-      await deleteDoc(doc(db, 'couples', coupleId, 'mweziPeriods', startDate));
+      const found = periods.find((p) => p.startDate === startDate) as RawPeriod | undefined;
+      await deleteDoc(
+        doc(db, 'couples', coupleId, 'mweziPeriods', found?.docId || startDate)
+      );
     } catch (e: any) {
       Alert.alert('Delete Error', e?.message || 'Could not delete period.');
     }
@@ -872,10 +1059,12 @@ export default function CycleScreen({
   // =========================================================================
   const partnerView = view === 'partner';
   if (partnerView) {
-    const share = profile.share;
+    const share = partnerProfileValue.share;
     const anythingShared = Object.values(share).some(Boolean);
-    const phaseInfo = pred ? Mw.getPhaseInfo(pred.phase.key, lang) : null;
+    const phaseInfo = partnerPred ? Mw.getPhaseInfo(partnerPred.phase.key, lang) : null;
     const showLog = partnerLog && (share.symptoms || share.mood || share.energy || share.flow);
+    const partnerIsMale = partnerGender === 'male';
+    const partnerSharedNotes = sharedNotes.filter((n) => partnerId && n.ownerId === partnerId);
 
     return (
       <ScrollView
@@ -894,25 +1083,38 @@ export default function CycleScreen({
           </TouchableOpacity>
         </View>
         <Text style={[styles.screenSub, { color: colors.subText }]}>
-          {isOwner
-            ? 'Preview: this is what your partner sees. Only items you share show here.'
-            : 'She controls what you see. Only items she shares show here.'}
+          {lang === 'sw'
+            ? 'Mpenzi wako anaamua unachoona. Ni kile anachoshiriki tu.'
+            : 'Your partner controls what you see. Only what they share shows here.'}
         </Text>
 
-        {!anythingShared && (
+        {partnerIsMale && (
+          <View style={[card, { marginTop: 12 }]}>
+            <Text style={[styles.cardTitle, { color: colors.inputText }]}>
+              {lang === 'sw' ? 'Mpenzi wako ni mwanaume' : 'Your partner is male'}
+            </Text>
+            <Text style={[styles.body, { color: colors.subText }]}>
+              {lang === 'sw'
+                ? 'Hana hedhi, kwa hiyo hakuna data ya mzunguko hapa. Masomo na tips za kusaidiana ziko chini.'
+                : 'He has no menstrual cycle, so there is no cycle data here. Short lessons and tips to support each other are below.'}
+            </Text>
+          </View>
+        )}
+
+        {!partnerIsMale && !anythingShared && (
           <View style={[card, { marginTop: 12 }]}>
             <Text style={[styles.cardTitle, { color: colors.inputText }]}>
               {lang === 'sw' ? 'Hakuna data iliyoshirikiwa' : 'No cycle data shared yet'}
             </Text>
             <Text style={[styles.body, { color: colors.subText }]}>
               {lang === 'sw'
-                ? 'Kwa sasa unaona tips za jumla tu. Yeye anaweza kushiriki awamu, wigo wa hedhi, dalili, hisia, nguvu au damu kwenye Share Settings.'
-                : 'For now you see general tips only. She can share her phase, period window, symptoms, mood, energy or flow in Share Settings.'}
+                ? 'Kwa sasa unaona tips za jumla tu. Mpenzi wako anaweza kushiriki awamu, wigo wa hedhi, dalili, hisia, nguvu au damu kwenye Share settings.'
+                : 'For now you see general tips only. Your partner can share their phase, period window, symptoms, mood, energy or flow in Share settings.'}
             </Text>
           </View>
         )}
 
-        {share.phase && pred && phaseInfo && (
+        {!partnerIsMale && share.phase && partnerPred && phaseInfo && (
           <View style={[card, { marginTop: 12 }]}>
             <Text style={[styles.cardTitle, { color: colors.inputText }]}>
               {lang === 'sw' ? 'Awamu ya sasa' : 'Current phase'}
@@ -929,20 +1131,20 @@ export default function CycleScreen({
           </View>
         )}
 
-        {share.periodWindow && pred && (
+        {!partnerIsMale && share.periodWindow && partnerPred && (
           <View style={[card, { marginTop: 12 }]}>
             <Text style={[styles.cardTitle, { color: colors.inputText }]}>
               {lang === 'sw' ? 'Wakati wa hedhi' : 'Period window'}
             </Text>
             <Text style={[styles.bigText, { color: colors.primary }]}>
-              {Mw.periodWindowText(pred, lang)}
+              {Mw.periodWindowText(partnerPred, lang)}
             </Text>
             <Text style={[styles.body, { color: colors.subText }]}>
               {lang === 'sw'
                 ? 'Hii ni wigo wa makadirio, si tarehe kamili. Mizunguko hubadilika.'
                 : 'This is an estimated range, not an exact date. Cycles change.'}
             </Text>
-            {pred.highDays >= 0 && pred.lowDays <= 7 && (
+            {partnerPred.highDays >= 0 && partnerPred.lowDays <= 7 && (
               <Text style={[styles.warnText, { color: colors.primary }]}>
                 {lang === 'sw'
                   ? 'Kumbuka: hedhi inaweza kufika wiki hii. Kuwa tayari na upole.'
@@ -952,7 +1154,7 @@ export default function CycleScreen({
           </View>
         )}
 
-        {showLog && partnerLog && (
+        {!partnerIsMale && showLog && partnerLog && (
           <View style={[card, { marginTop: 12 }]}>
             <Text style={[styles.cardTitle, { color: colors.inputText }]}>
               {lang === 'sw' ? `Alichoshiriki (${partnerLogDate})` : `Shared log (${partnerLogDate})`}
@@ -1002,12 +1204,12 @@ export default function CycleScreen({
           </View>
         )}
 
-        {sharedNotes.length > 0 && (
+        {partnerSharedNotes.length > 0 && (
           <View style={[card, { marginTop: 12 }]}>
             <Text style={[styles.cardTitle, { color: colors.inputText }]}>
-              {lang === 'sw' ? 'Noti alizoshiriki' : 'Notes she shared'}
+              {lang === 'sw' ? 'Noti kutoka kwa mpenzi' : 'Notes from your partner'}
             </Text>
-            {sharedNotes.map((n) => (
+            {partnerSharedNotes.map((n) => (
               <View key={n.id} style={[styles.noteBox, { borderColor: colors.border }]}>
                 {!!n.text && <Text style={[styles.body, { color: colors.inputText }]}>{n.text}</Text>}
                 {!!n.audioBase64 && (
@@ -1080,16 +1282,10 @@ export default function CycleScreen({
 
         <TouchableOpacity
           style={[styles.linkBtn, { borderColor: colors.border, backgroundColor: colors.cardBg }]}
-          onPress={() => {
-            if (isOwner) {
-              setView('her');
-            } else {
-              Alert.alert('Partner View', 'Only the profile owner can edit this space.');
-            }
-          }}
+          onPress={() => setView('her')}
         >
           <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 12 }}>
-            {isOwner ? (lang === 'sw' ? 'Rudi kwenye My Care' : 'Back to My Care') : lang === 'sw' ? 'Ona maelezo' : 'View settings'}
+            {lang === 'sw' ? 'Rudi kwenye My Care' : 'Back to My Care'}
           </Text>
         </TouchableOpacity>
       </ScrollView>
@@ -1097,7 +1293,75 @@ export default function CycleScreen({
   }
 
   // =========================================================================
-  // HER CARE
+  // MY CARE (male): no menstrual cycle to track
+  // =========================================================================
+  if (myGender === 'male') {
+    return (
+      <ScrollView
+        style={[styles.container, { backgroundColor: colors.background }]}
+        contentContainerStyle={styles.content}
+      >
+        <View style={styles.titleRow}>
+          <Calendar color={colors.headerText} size={20} />
+          <Text style={[styles.screenTitle, { color: colors.headerText }]}>Mwezi Care</Text>
+          <View style={{ flex: 1 }} />
+          <TouchableOpacity
+            style={[styles.iconCircle, { borderColor: colors.border, backgroundColor: colors.cardBg }]}
+            onPress={openSafetyMode}
+          >
+            <EyeOff color={colors.subText} size={15} />
+          </TouchableOpacity>
+        </View>
+        <Text style={[styles.screenSub, { color: colors.subText }]}>
+          {lang === 'sw'
+            ? 'Wewe ni mwanaume. Huna hedhi, kwa hiyo hakuna kalenda ya hedhi kwako.'
+            : 'You are male. You have no periods, so there is no period calendar for you.'}
+        </Text>
+
+        <View style={[styles.segment, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
+          <TouchableOpacity style={[styles.segmentBtn, { backgroundColor: colors.primary }]} onPress={() => {}}>
+            <User color="#FFF" size={14} />
+            <Text style={[styles.segmentText, { color: '#FFF' }]}>
+              {lang === 'sw' ? 'Yangu' : 'My Care'}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.segmentBtn} onPress={() => setView('partner')}>
+            <Eye color={colors.subText} size={14} />
+            <Text style={[styles.segmentText, { color: colors.subText }]}>
+              {lang === 'sw' ? 'Mpenzi' : 'Partner View'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        <View style={[card, { marginTop: 12 }]}>
+          <Text style={[styles.cardTitle, { color: colors.inputText }]}>
+            {lang === 'sw' ? 'Hakuna hedhi ya kurekodi' : 'No periods to log'}
+          </Text>
+          <Text style={[styles.body, { color: colors.subText }]}>
+            {lang === 'sw'
+              ? 'Mwezi Care huhifadhi hedhi kwa wanawake pekee. Wewe kama mwanaume hurekodi hedhi. Nenda kwenye Partner View kuona kile mpenzi wako anachoshariki.'
+              : 'Mwezi Care logs periods for female partners only. As a male you do not log a period. Go to Partner View to see what your partner chooses to share.'}
+          </Text>
+          <Text style={[styles.tiny, { color: colors.subText, marginTop: 8 }]}>
+            {lang === 'sw'
+              ? 'Umechagua jinsia isiyo sahihi? Ibonyeze kwenye Settings → I am.'
+              : 'Wrong gender? You can change it in Settings → I am.'}
+          </Text>
+          <TouchableOpacity
+            style={[styles.primaryBtn, { backgroundColor: colors.primary, marginTop: 12 }]}
+            onPress={() => setView('partner')}
+          >
+            <Text style={styles.primaryBtnText}>
+              {lang === 'sw' ? 'Fungua Partner View' : 'Open Partner View'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </ScrollView>
+    );
+  }
+
+  // =========================================================================
+  // MY CARE
   // =========================================================================
   const tabs: { key: Tab; label: string }[] = [
     { key: 'calendar', label: lang === 'sw' ? 'Kalenda' : 'Calendar' },
@@ -1133,16 +1397,14 @@ export default function CycleScreen({
             <Lock color={colors.subText} size={15} />
           </TouchableOpacity>
         ) : null}
-        {isOwner && (
-          <TouchableOpacity
-            style={[styles.langBtn, { borderColor: colors.border, backgroundColor: colors.cardBg }]}
-            onPress={() => saveProfile({ lang: lang === 'en' ? 'sw' : 'en' })}
-          >
-            <Text style={{ color: colors.primary, fontSize: 11, fontWeight: '800' }}>
-              {lang === 'en' ? 'EN · SW' : 'SW · EN'}
-            </Text>
-          </TouchableOpacity>
-        )}
+        <TouchableOpacity
+          style={[styles.langBtn, { borderColor: colors.border, backgroundColor: colors.cardBg }]}
+          onPress={() => saveProfile({ lang: lang === 'en' ? 'sw' : 'en' })}
+        >
+          <Text style={{ color: colors.primary, fontSize: 11, fontWeight: '800' }}>
+            {lang === 'en' ? 'EN · SW' : 'SW · EN'}
+          </Text>
+        </TouchableOpacity>
       </View>
       <Text style={[styles.screenSub, { color: colors.subText }]}>
         {lang === 'sw'
@@ -1150,28 +1412,26 @@ export default function CycleScreen({
           : 'Calendar, symptoms and insights. Your data is yours; you choose what to share.'}
       </Text>
 
-      {isOwner && (
-        <View style={[styles.segment, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
-          <TouchableOpacity
-            style={[styles.segmentBtn, view === 'her' && { backgroundColor: colors.primary }]}
-            onPress={() => setView('her')}
-          >
-            <User color={view === 'her' ? '#FFF' : colors.subText} size={14} />
-            <Text style={[styles.segmentText, { color: view === 'her' ? '#FFF' : colors.subText }]}>
-              {lang === 'sw' ? 'Yangu' : 'My Care'}
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.segmentBtn, partnerView && { backgroundColor: colors.primary }]}
-            onPress={() => setView('partner')}
-          >
-            <Eye color={partnerView ? '#FFF' : colors.subText} size={14} />
-            <Text style={[styles.segmentText, { color: partnerView ? '#FFF' : colors.subText }]}>
-              {lang === 'sw' ? 'Mpenzi' : 'Partner View'}
-            </Text>
-          </TouchableOpacity>
-        </View>
-      )}
+      <View style={[styles.segment, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
+        <TouchableOpacity
+          style={[styles.segmentBtn, view === 'her' && { backgroundColor: colors.primary }]}
+          onPress={() => setView('her')}
+        >
+          <User color={view === 'her' ? '#FFF' : colors.subText} size={14} />
+          <Text style={[styles.segmentText, { color: view === 'her' ? '#FFF' : colors.subText }]}>
+            {lang === 'sw' ? 'Yangu' : 'My Care'}
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.segmentBtn, partnerView && { backgroundColor: colors.primary }]}
+          onPress={() => setView('partner')}
+        >
+          <Eye color={partnerView ? '#FFF' : colors.subText} size={14} />
+          <Text style={[styles.segmentText, { color: partnerView ? '#FFF' : colors.subText }]}>
+            {lang === 'sw' ? 'Mpenzi' : 'Partner View'}
+          </Text>
+        </TouchableOpacity>
+      </View>
 
       {!loaded ? (
         <View style={styles.loadingBox}>
