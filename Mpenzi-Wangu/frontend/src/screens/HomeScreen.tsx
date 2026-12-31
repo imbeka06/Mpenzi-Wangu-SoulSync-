@@ -46,12 +46,12 @@ export default function HomeScreen({
   useEffect(() => {
     if (!coupleId) return;
 
-    const coupleRef = doc(db, 'couples', coupleId);
-    const unsubscribe = onSnapshot(coupleRef, (docSnap) => {
+    const songRef = doc(db, 'couples', coupleId, 'settings', 'songOfTheDay');
+    const unsubscribe = onSnapshot(songRef, (docSnap) => {
       if (docSnap.exists()) {
         const data = docSnap.data();
-        if (data.songOfTheDay) {
-          setSongOfTheDay(data.songOfTheDay);
+        if (data.title) {
+          setSongOfTheDay(data as any);
         }
       }
     });

@@ -28,7 +28,7 @@ import {
 } from 'lucide-react-native';
 import YoutubePlayer from 'react-native-youtube-iframe';
 import { WebView } from 'react-native-webview';
-import { doc, onSnapshot, setDoc, collection, addDoc, query, orderBy } from 'firebase/firestore';
+import { doc, onSnapshot, setDoc, collection, addDoc, query, orderBy, serverTimestamp } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useTheme } from '../context/ThemeContext';
 
@@ -195,18 +195,16 @@ export default function MusicScreen({
 
     try {
       await setDoc(
-        doc(db, 'couples', coupleId),
+        doc(db, 'couples', coupleId, 'settings', 'songOfTheDay'),
         {
-          songOfTheDay: {
-            title: songTitle,
-            artist: jamSource.toUpperCase(),
-            dedication: dedicationNote || 'Always thinking of you 💕',
-            setBy: 'Your Mpenzi',
-            source: jamSource,
-            youtubeVideoId,
-            spotifyTrackId,
-            updatedAt: new Date().toISOString(),
-          },
+          title: songTitle,
+          artist: jamSource.toUpperCase(),
+          dedication: dedicationNote || 'Always thinking of you 💕',
+          setBy: 'Your Mpenzi',
+          source: jamSource,
+          youtubeVideoId,
+          spotifyTrackId,
+          updatedAt: new Date().toISOString(),
         },
         { merge: true }
       );
@@ -270,7 +268,7 @@ export default function MusicScreen({
         senderId: userId,
         text: `🎙️ Love Voice Jingle: "${jingleNote || 'Listen to my heart note! 💕'}"`,
         audioUrl: 'https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3',
-        createdAt: new Date().toISOString(),
+        createdAt: serverTimestamp(),
         type: 'voiceNote',
       });
 

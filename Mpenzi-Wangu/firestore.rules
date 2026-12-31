@@ -49,10 +49,35 @@ service cloud.firestore {
 
       allow delete: if false;
 
-      // Everything inside the space (chat, music, cycle, notes, SOS, ...)
-      // is open only to the two members.
-      match /{document=**} {
-        allow read, write: if isMember(coupleId);
+      // ---- shared space data: both partners -----------------------------
+      match /messages/{docId} { allow read, write: if isMember(coupleId); }
+      match /gallery/{docId} { allow read, write: if isMember(coupleId); }
+      match /musicRoom/{docId} { allow read, write: if isMember(coupleId); }
+      match /musicWall/{docId} { allow read, write: if isMember(coupleId); }
+      match /activeCall/{docId} { allow read, write: if isMember(coupleId); }
+      match /cycle/{docId} { allow read, write: if isMember(coupleId); }
+      match /settings/{docId} { allow read, write: if isMember(coupleId); }
+      match /sweetNotes/{docId} { allow read, write: if isMember(coupleId); }
+      match /mwezi/{docId} { allow read, write: if isMember(coupleId); }
+      match /mweziPeriods/{docId} { allow read, write: if isMember(coupleId); }
+      match /mweziLogs/{docId} { allow read, write: if isMember(coupleId); }
+
+      // ---- Mwezi journal: private to its owner --------------------------
+      match /mweziJournal/{noteId} {
+        allow read, update, delete: if isMember(coupleId)
+          && resource.data.ownerId == request.auth.uid;
+        allow create: if isMember(coupleId)
+          && request.resource.data.ownerId == request.auth.uid;
+      }
+
+      // ---- Mwezi notes the owner chose to share with the partner --------
+      match /mweziShared/{noteId} {
+        allow read: if isMember(coupleId);
+        allow create: if isMember(coupleId)
+          && request.resource.data.ownerId == request.auth.uid;
+        allow delete: if isMember(coupleId)
+          && resource.data.ownerId == request.auth.uid;
+        allow update: if false;
       }
     }
   }
