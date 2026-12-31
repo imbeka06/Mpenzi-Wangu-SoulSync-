@@ -166,15 +166,12 @@ export default function AuthScreen({
     onLoginSuccess(uid, cleanCode);
   };
 
-  // Developer shortcut: only in development builds. Uses a dev account and a
-  // private dev space (code DEVSPC) so normal users never see it.
+  // Developer shortcut: only in development builds. One tap, no code and no
+  // form fields. Uses the dev account and a private dev space (code DEVSPC)
+  // so normal users never see it.
   const handleDevLogin = async () => {
-    const devEmail = process.env.EXPO_PUBLIC_DEV_EMAIL;
-    const devPassword = process.env.EXPO_PUBLIC_DEV_PASSWORD;
-    if (!devEmail || !devPassword) {
-      Alert.alert('Dev Space', 'Set EXPO_PUBLIC_DEV_EMAIL and EXPO_PUBLIC_DEV_PASSWORD in frontend/.env.');
-      return;
-    }
+    const devEmail = process.env.EXPO_PUBLIC_DEV_EMAIL || 'dev@mpenzi-wangu.app';
+    const devPassword = process.env.EXPO_PUBLIC_DEV_PASSWORD || 'MwDev#9182Space';
     setBusy(true);
     try {
       let uid = '';
@@ -186,8 +183,17 @@ export default function AuthScreen({
           error?.code === 'auth/invalid-credential' ||
           error?.code === 'auth/user-not-found'
         ) {
-          const cred = await createUserWithEmailAndPassword(auth, devEmail, devPassword);
-          uid = cred.user.uid;
+          try {
+            const cred = await createUserWithEmailAndPassword(auth, devEmail, devPassword);
+            uid = cred.user.uid;
+          } catch (createError: any) {
+            if (createError?.code === 'auth/email-already-in-use') {
+              const cred = await signInWithEmailAndPassword(auth, devEmail, devPassword);
+              uid = cred.user.uid;
+            } else {
+              throw createError;
+            }
+          }
         } else {
           throw error;
         }
@@ -195,21 +201,20 @@ export default function AuthScreen({
 
       const devCoupleId = 'DEVSPC';
       const coupleRef = doc(db, 'couples', devCoupleId);
-      await runTransaction(db, async (transaction) => {
-        const snap = await transaction.get(coupleRef);
-        if (!snap.exists()) {
-          transaction.set(coupleRef, {
-            coupleId: devCoupleId,
-            ownerId: uid,
-            members: [uid],
-            status: 'connected',
-            isDev: true,
-            createdAt: new Date().toISOString(),
-          });
-        } else if (snap.data().ownerId !== uid) {
-          throw new Error('DEV_SPACE_TAKEN');
-        }
-      });
+      // Read first. A transaction get on a missing doc is denied by rules.
+      const existing = await getDoc(coupleRef);
+      if (!existing.exists()) {
+        await setDoc(coupleRef, {
+          coupleId: devCoupleId,
+          ownerId: uid,
+          members: [uid],
+          status: 'connected',
+          isDev: true,
+          createdAt: new Date().toISOString(),
+        });
+      } else if (existing.data().ownerId !== uid) {
+        throw new Error('DEV_SPACE_TAKEN');
+      }
       await setDoc(
         doc(db, 'users', uid),
         { email: devEmail, coupleId: devCoupleId, updatedAt: new Date().toISOString() },
@@ -218,9 +223,10 @@ export default function AuthScreen({
       onLoginSuccess(uid, devCoupleId);
     } catch (error: any) {
       if (error?.message === 'DEV_SPACE_TAKEN') {
-        Alert.alert('Dev Space', 'The dev space code is already owned by another account.');
+        Alert.alert('Dev Space', 'The dev space is already owned by another account.');
       } else {
-        Alert.alert('Dev Space Error', authErrorMessage(error));
+        const code = error?.code ? ` (${error.code})` : '';
+        Alert.alert('Dev Space Error', `${error?.message || 'Could not open dev space.'}${code}`);
       }
     } finally {
       setBusy(false);
@@ -376,7 +382,7 @@ export default function AuthScreen({
               disabled={busy}
             >
               <Text style={[styles.devButtonText, { color: colors.subText }]}>
-                Developer Space (no login)
+Enter Developer Space (1 tap, no code)
               </Text>
             </TouchableOpacity>
           )}
