@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
-  TextInput,
   TouchableOpacity,
   StyleSheet,
   ActivityIndicator,
@@ -10,6 +9,7 @@ import {
 import { Lock, Fingerprint } from 'lucide-react-native';
 import { useTheme } from '../context/ThemeContext';
 import { LockConfig, authenticateBiometric, verifyPassword } from '../lib/appLock';
+import PasswordInput from './PasswordInput';
 
 export default function LockScreen({
   config,
@@ -78,16 +78,16 @@ export default function LockScreen({
 
         {config.mode === 'password' && (
           <>
-            <TextInput
-              style={[
+            <PasswordInput
+              inputStyle={[
                 styles.input,
                 { backgroundColor: colors.background, borderColor: colors.border, color: colors.inputText },
               ]}
+              iconColor={colors.subText}
               placeholder="App password"
               placeholderTextColor={colors.subText}
               value={password}
               onChangeText={setPassword}
-              secureTextEntry
               autoCapitalize="none"
               onSubmitEditing={handlePassword}
             />

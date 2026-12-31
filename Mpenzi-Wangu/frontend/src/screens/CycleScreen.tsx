@@ -60,6 +60,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useTheme } from '../context/ThemeContext';
+import PasswordInput from '../components/PasswordInput';
 import * as Mw from '../lib/mwezi';
 import { genderOf, type Gender } from '../lib/gender';
 
@@ -1052,22 +1053,24 @@ export default function CycleScreen({
         <Text style={[styles.tiny, { color: colors.subText, textAlign: 'center' }]}>
           Enter your 4-digit PIN to open this page on this phone.
         </Text>
-        <TextInput
-          style={[
+        <PasswordInput
+          containerStyle={{ width: '100%', marginTop: 16 }}
+          inputStyle={[
             styles.input,
             styles.pinInput,
             {
               backgroundColor: colors.cardBg,
               borderColor: colors.border,
               color: colors.inputText,
+              marginTop: 0,
             },
           ]}
+          iconColor={colors.subText}
           placeholder="••••"
           placeholderTextColor={colors.subText}
           value={pinEntry}
           onChangeText={setPinEntry}
           keyboardType="number-pad"
-          secureTextEntry
           maxLength={4}
         />
         <TouchableOpacity
@@ -2690,8 +2693,9 @@ export default function CycleScreen({
                     ? lang === 'sw' ? 'PIN imewekwa. Badilisha au ondoa:' : 'PIN is set. Change or remove it:'
                     : lang === 'sw' ? 'Weka PIN ya tarakimu 4' : 'Set a 4-digit PIN'}
                 </Text>
-                <TextInput
-                  style={[
+                <PasswordInput
+                  containerStyle={{ width: '100%', marginBottom: 10 }}
+                  inputStyle={[
                     styles.input,
                     {
                       backgroundColor: colors.background,
@@ -2699,10 +2703,10 @@ export default function CycleScreen({
                       color: colors.inputText,
                     },
                   ]}
+                  iconColor={colors.subText}
                   placeholder={lang === 'sw' ? 'PIN mpya (tarakimu 4)' : 'New PIN (4 digits)'}
                   placeholderTextColor={colors.subText}
                   keyboardType="number-pad"
-                  secureTextEntry
                   maxLength={4}
                   value={newPin}
                   onChangeText={setNewPin}

@@ -17,6 +17,7 @@ import { db } from '../lib/firebase';
 import { useTheme, ThemeKey, THEMES } from '../context/ThemeContext';
 import { getAppIconName, isIconSwitchAvailable, setAppIcon } from '../lib/appIcon';
 import { Gender, GENDER_OPTIONS, genderOf } from '../lib/gender';
+import PasswordInput from '../components/PasswordInput';
 import { DEV_SPACES, DevPersona, openDevPersona } from '../lib/devSpaces';
 import {
   LockMode,
@@ -652,28 +653,28 @@ export default function SettingsScreen({
                 ? 'Type a new app password below to change it.'
                 : 'Choose an app password for this phone. It is not your email password.'}
             </Text>
-            <TextInput
-              style={[
+            <PasswordInput
+              inputStyle={[
                 styles.input,
                 { backgroundColor: colors.background, borderColor: colors.border, color: colors.inputText },
               ]}
+              iconColor={colors.subText}
               placeholder="App password (min 4 characters)"
               placeholderTextColor={colors.subText}
               value={lockPassword}
               onChangeText={setLockPassword}
-              secureTextEntry
               autoCapitalize="none"
             />
-            <TextInput
-              style={[
+            <PasswordInput
+              inputStyle={[
                 styles.input,
                 { backgroundColor: colors.background, borderColor: colors.border, color: colors.inputText },
               ]}
+              iconColor={colors.subText}
               placeholder="Repeat app password"
               placeholderTextColor={colors.subText}
               value={lockConfirm}
               onChangeText={setLockConfirm}
-              secureTextEntry
               autoCapitalize="none"
             />
             <TouchableOpacity

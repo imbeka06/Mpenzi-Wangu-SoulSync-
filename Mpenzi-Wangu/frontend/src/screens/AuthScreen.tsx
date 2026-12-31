@@ -20,6 +20,7 @@ import { doc, getDoc, setDoc, runTransaction } from 'firebase/firestore';
 import { auth, db } from '../lib/firebase';
 import { useTheme } from '../context/ThemeContext';
 import { Gender, GENDER_OPTIONS } from '../lib/gender';
+import PasswordInput from '../components/PasswordInput';
 import {
   DEV_SPACES,
   DevSpace,
@@ -430,8 +431,8 @@ export default function AuthScreen({
             keyboardType="email-address"
             autoCapitalize="none"
           />
-          <TextInput
-            style={[
+          <PasswordInput
+            inputStyle={[
               styles.input,
               {
                 backgroundColor: colors.background,
@@ -439,11 +440,11 @@ export default function AuthScreen({
                 color: colors.inputText,
               },
             ]}
+            iconColor={colors.subText}
             placeholder="Password (min 6 characters)"
             placeholderTextColor={colors.subText}
             value={password}
             onChangeText={setPassword}
-            secureTextEntry
           />
 
           {mode === 'login' && (
