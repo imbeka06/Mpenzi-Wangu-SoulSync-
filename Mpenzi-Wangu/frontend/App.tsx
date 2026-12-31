@@ -75,7 +75,13 @@ function MainApp() {
       case 'chat':
         return <ChatScreen coupleId={session.coupleId} userId={session.userId} />;
       case 'cycle':
-        return <CycleScreen coupleId={session.coupleId} userId={session.userId} />;
+        return (
+          <CycleScreen
+            coupleId={session.coupleId}
+            userId={session.userId}
+            onOpenSos={() => setActiveTab('sos')}
+          />
+        );
       case 'sweetNotes':
         return <SweetNotesScreen coupleId={session.coupleId} userId={session.userId} />;
       case 'gallery':

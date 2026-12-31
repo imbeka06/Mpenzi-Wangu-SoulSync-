@@ -1,365 +1,2151 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Alert } from 'react-native';
-import { Calendar, Heart, Sparkles, CheckCircle2 } from 'lucide-react-native';
-import { doc, onSnapshot, setDoc } from 'firebase/firestore';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  ScrollView,
+  TextInput,
+  Alert,
+  Linking,
+  Share as RNShare,
+  ActivityIndicator,
+} from 'react-native';
+import {
+  Calendar,
+  Heart,
+  Sparkles,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  BookOpen,
+  ShieldAlert,
+  Share2,
+  Eye,
+  User,
+  AlertTriangle,
+  PhoneCall,
+  Lock,
+  Send,
+} from 'lucide-react-native';
+import {
+  collection,
+  doc,
+  onSnapshot,
+  setDoc,
+  addDoc,
+  deleteDoc,
+  updateDoc,
+  query,
+  where,
+  serverTimestamp,
+} from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useTheme } from '../context/ThemeContext';
+import * as Mw from '../lib/mwezi';
 
-const SYMPTOM_OPTIONS = [
-  '🌸 Cramps',
-  '☕ Cravings',
-  '😴 Low Energy',
-  '💖 Feeling Loving',
-  '💫 Mood Swings',
-  '💆 Headache',
+type Tab = 'calendar' | 'log' | 'insights' | 'journal' | 'learn' | 'sos';
+
+const SHARE_ITEMS: { key: Mw.ShareKey; en: string; sw: string }[] = [
+  { key: 'phase', en: 'Current phase', sw: 'Awamu ya sasa' },
+  { key: 'periodWindow', en: 'Period window (range)', sw: 'Wakati wa hedhi (wigo)' },
+  { key: 'symptoms', en: 'Today\'s symptoms', sw: 'Dalili za leo' },
+  { key: 'mood', en: 'Today\'s mood', sw: 'Hisia za leo' },
+  { key: 'energy', en: 'Today\'s energy', sw: 'Nguvu za leo' },
+  { key: 'flow', en: 'Today\'s flow', sw: 'Kiwango cha damu' },
 ];
 
-const PHASES: { name: string; tip: string }[] = [
-  {
-    name: 'Menstrual Phase',
-    tip: 'She may feel tired or crampy. Offer warmth, rest, water and extra care 💕',
-  },
-  {
-    name: 'Follicular Phase',
-    tip: 'Energy is rising! A great time for dates, walks and fun plans together 💕',
-  },
-  {
-    name: 'Ovulation Window',
-    tip: 'Mood and energy are usually high. Plan something special together 🌸',
-  },
-  {
-    name: 'Luteal Phase',
-    tip: 'Cravings or mood swings can happen. Be patient, listen and bring her favourite snacks 💕',
-  },
+const NOT_SAY = [
+  'Do not ask "Are you on your period?" in the middle of an argument.',
+  'Do not say "It is just hormones" or "You are overreacting".',
+  'Do not compare her with other women.',
+  'Do not joke about her pain in front of others.',
+  'Do not promise "perfect" fertility or birth control results from an app.',
 ];
 
-const toDateString = (d: Date) => {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-};
+const NOT_SAY_SW = [
+  'Usiulize "Uko kwenye hedhi?" katikati ya ubishi.',
+  'Usiseme "Ni homoni tu" au "Unazidisha".',
+  'Usimlinganishe na wanawake wengine.',
+  'Usifanye mzaha kuhusu maumivu yake mbele ya wengine.',
+  'Usiahidi matokeo kamili ya uzazi au kinga kutoka kwa app.',
+];
 
-const parseDate = (s: string) => {
-  const [y, m, d] = s.split('-').map(Number);
-  return new Date(y, (m || 1) - 1, d || 1);
-};
-
-const daysDiff = (from: Date, to: Date) => {
-  const a = new Date(from.getFullYear(), from.getMonth(), from.getDate()).getTime();
-  const b = new Date(to.getFullYear(), to.getMonth(), to.getDate()).getTime();
-  return Math.floor((b - a) / 86400000);
-};
-
-const getPhase = (dayOfCycle: number) => {
-  if (dayOfCycle <= 5) return PHASES[0];
-  if (dayOfCycle <= 13) return PHASES[1];
-  if (dayOfCycle <= 16) return PHASES[2];
-  return PHASES[3];
-};
+const emptyLog = (date: string): Mw.DayLog => ({ date, symptoms: [] });
 
 export default function CycleScreen({
   coupleId,
-  userId,
+  userId = '',
+  onOpenSos,
 }: {
   coupleId: string;
   userId?: string;
+  onOpenSos?: () => void;
 }) {
   const { colors } = useTheme();
-  const [lastPeriodDate, setLastPeriodDate] = useState('');
-  const [cycleLength, setCycleLength] = useState(28);
-  const [symptoms, setSymptoms] = useState<string[]>([]);
-  const [saving, setSaving] = useState(false);
+
+  const today = Mw.toDateString(new Date());
+
+  const [profile, setProfile] = useState<Mw.MweziProfile>(Mw.DEFAULT_PROFILE);
+  const [periods, setPeriods] = useState<Mw.PeriodEntry[]>([]);
+  const [logs, setLogs] = useState<Record<string, Mw.DayLog>>({});
+  const [journal, setJournal] = useState<Mw.JournalNote[]>([]);
+  const [sharedNotes, setSharedNotes] = useState<Mw.SharedNote[]>([]);
   const [loaded, setLoaded] = useState(false);
 
-  const today = toDateString(new Date());
+  const [view, setView] = useState<'her' | 'partner'>('her');
+  const [tab, setTab] = useState<Tab>('calendar');
 
-  // Live sync with partner through Firestore.
+  // Calendar state
+  const now = new Date();
+  const [calYear, setCalYear] = useState(now.getFullYear());
+  const [calMonth, setCalMonth] = useState(now.getMonth());
+  const [selectedDay, setSelectedDay] = useState(today);
+
+  // Log tab state
+  const [logDate, setLogDate] = useState(today);
+
+  // Journal state
+  const [noteText, setNoteText] = useState('');
+  const [noteMood, setNoteMood] = useState('');
+  const [feeling, setFeeling] = useState('overwhelmed');
+  const [needText, setNeedText] = useState('');
+  const [extraText, setExtraText] = useState('');
+  const [showReport, setShowReport] = useState(false);
+
+  // Supply tracker local state
+  const [packCostText, setPackCostText] = useState('');
+
+  // ---- Firestore listeners ------------------------------------------------
+
   useEffect(() => {
     if (!coupleId) return;
-    const cycleRef = doc(db, 'couples', coupleId, 'cycle', 'current');
-    const unsubscribe = onSnapshot(
-      cycleRef,
-      (snap) => {
-        if (snap.exists()) {
-          const data = snap.data();
-          if (typeof data.lastPeriodDate === 'string') setLastPeriodDate(data.lastPeriodDate);
-          if (typeof data.cycleLength === 'number') setCycleLength(data.cycleLength);
-          if (Array.isArray(data.symptoms)) setSymptoms(data.symptoms);
-        }
-        setLoaded(true);
-      },
-      () => setLoaded(true)
+    const unsubs: (() => void)[] = [];
+
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'couples', coupleId, 'mwezi', 'profile'),
+        (snap) => {
+          if (snap.exists()) {
+            const data = snap.data() as Partial<Mw.MweziProfile>;
+            setProfile({
+              ...Mw.DEFAULT_PROFILE,
+              ...data,
+              share: { ...Mw.DEFAULT_PROFILE.share, ...(data.share || {}) },
+            });
+            if (typeof data.packCost === 'number') setPackCostText(data.packCost ? String(data.packCost) : '');
+          }
+          setLoaded(true);
+        },
+        () => setLoaded(true)
+      )
     );
-    return () => unsubscribe();
-  }, [coupleId]);
 
-  const dayOfCycle = useMemo(() => {
-    if (!lastPeriodDate) return 0;
-    const diff = daysDiff(parseDate(lastPeriodDate), parseDate(today));
-    if (diff < 0) return 1;
-    return (diff % cycleLength) + 1;
-  }, [lastPeriodDate, cycleLength, today]);
-
-  const phase = getPhase(dayOfCycle || 1);
-
-  const toggleSymptom = (symptom: string) => {
-    setSymptoms((prev) =>
-      prev.includes(symptom) ? prev.filter((s) => s !== symptom) : [...prev, symptom]
+    unsubs.push(
+      onSnapshot(
+        collection(db, 'couples', coupleId, 'mweziPeriods'),
+        (snap) => {
+          const list: Mw.PeriodEntry[] = snap.docs.map((d) => ({
+            startDate: (d.data().startDate as string) || d.id,
+            endDate: d.data().endDate,
+            flow: d.data().flow,
+          }));
+          setPeriods(list);
+        },
+        () => {}
+      )
     );
-  };
 
-  const shiftStartDate = (days: number) => {
-    const base = lastPeriodDate ? parseDate(lastPeriodDate) : new Date();
-    base.setDate(base.getDate() + days);
-    setLastPeriodDate(toDateString(base));
-  };
+    unsubs.push(
+      onSnapshot(
+        collection(db, 'couples', coupleId, 'mweziLogs'),
+        (snap) => {
+          const map: Record<string, Mw.DayLog> = {};
+          snap.docs.forEach((d) => {
+            const data = d.data();
+            const date = (data.date as string) || d.id;
+            map[date] = {
+              date,
+              symptoms: Array.isArray(data.symptoms) ? data.symptoms : [],
+              mood: data.mood,
+              energy: data.energy,
+              flow: data.flow,
+              pain: data.pain,
+              bbt: data.bbt,
+              lh: data.lh,
+              mucus: data.mucus,
+              note: data.note,
+            };
+          });
+          setLogs(map);
+        },
+        () => {}
+      )
+    );
 
-  const adjustCycleLength = (delta: number) => {
-    setCycleLength((len) => Math.min(40, Math.max(21, len + delta)));
-  };
+    unsubs.push(
+      onSnapshot(
+        collection(db, 'couples', coupleId, 'mweziShared'),
+        (snap) => {
+          const list: Mw.SharedNote[] = snap.docs
+            .map((d) => ({
+              id: d.id,
+              ownerId: d.data().ownerId || '',
+              text: d.data().text || '',
+              mood: d.data().mood || '',
+              createdAt: d.data().createdAt || '',
+            }))
+            .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+          setSharedNotes(list);
+        },
+        () => {}
+      )
+    );
 
-  const handleSyncCycle = async () => {
+    if (userId) {
+      // Private journal: only the owner's notes. Rules lock this collection to the owner.
+      unsubs.push(
+        onSnapshot(
+          query(
+            collection(db, 'couples', coupleId, 'mweziJournal'),
+            where('ownerId', '==', userId)
+          ),
+          (snap) => {
+            const list: Mw.JournalNote[] = snap.docs
+              .map((d) => ({
+                id: d.id,
+                ownerId: d.data().ownerId || '',
+                text: d.data().text || '',
+                mood: d.data().mood || '',
+                shared: !!d.data().shared,
+                sharedId: d.data().sharedId || '',
+                createdAt: d.data().createdAt || '',
+              }))
+              .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+            setJournal(list);
+          },
+          () => {}
+        )
+      );
+    }
+
+    return () => unsubs.forEach((u) => u());
+  }, [coupleId, userId]);
+
+  const isOwner = !profile.ownerId || profile.ownerId === userId;
+
+  // Partner account always opens partner view.
+  useEffect(() => {
+    if (loaded && profile.ownerId && userId && profile.ownerId !== userId) {
+      setView('partner');
+    }
+  }, [loaded, profile.ownerId, userId]);
+
+  const lang = profile.lang;
+
+  // ---- Derived data -------------------------------------------------------
+
+  const pred = useMemo(() => Mw.predictCycle(periods, profile, today), [periods, profile, today]);
+
+  const loggedPeriodDays = useMemo(() => Mw.lastPeriodDays(periods, profile), [periods, profile]);
+
+  const predictedPeriodRange = useMemo(() => {
+    const set = new Set<string>();
+    if (!pred) return set;
+    const total = Mw.daysDiff(Mw.parseDate(pred.nextStartLow), Mw.parseDate(pred.nextStartHigh));
+    for (let i = 0; i <= total; i++) set.add(Mw.addDays(pred.nextStartLow, i));
+    return set;
+  }, [pred]);
+
+  const fertileRange = useMemo(() => {
+    const set = new Set<string>();
+    if (!pred) return set;
+    const total = Mw.daysDiff(Mw.parseDate(pred.fertileLow), Mw.parseDate(pred.fertileHigh));
+    for (let i = 0; i <= total; i++) set.add(Mw.addDays(pred.fertileLow, i));
+    return set;
+  }, [pred]);
+
+  const allLogs = useMemo(() => Object.values(logs), [logs]);
+  const patterns = useMemo(() => Mw.computePatterns(allLogs, periods, lang), [allLogs, periods, lang]);
+  const redFlags = useMemo(
+    () => Mw.computeRedFlags(periods, allLogs, today, lang),
+    [periods, allLogs, today, lang]
+  );
+
+  const sortedPeriods = useMemo(
+    () => [...periods].sort((a, b) => (a.startDate < b.startDate ? 1 : -1)),
+    [periods]
+  );
+
+  const logFor = (date: string): Mw.DayLog => logs[date] || emptyLog(date);
+
+  const todayLog = logFor(today);
+  const latestLogDate = useMemo(() => {
+    const keys = Object.keys(logs).sort();
+    return keys.length ? keys[keys.length - 1] : '';
+  }, [logs]);
+  const partnerLogDate = logs[today] ? today : latestLogDate;
+  const partnerLog = partnerLogDate ? logFor(partnerLogDate) : null;
+
+  // ---- Writers ------------------------------------------------------------
+
+  const saveProfile = async (patch: Partial<Mw.MweziProfile>) => {
     if (!coupleId) return;
-    if (!lastPeriodDate) {
-      Alert.alert('Set Start Date', 'Tap "Period started today" or adjust the start date first.');
+    if (profile.ownerId && profile.ownerId !== userId) {
+      Alert.alert('Partner View', 'Only the owner of this Mwezi profile can change it.');
       return;
     }
-    setSaving(true);
+    const next: Mw.MweziProfile = {
+      ...profile,
+      ...patch,
+      ownerId: profile.ownerId || userId,
+      updatedAt: new Date().toISOString(),
+    };
+    setProfile(next);
+    try {
+      await setDoc(doc(db, 'couples', coupleId, 'mwezi', 'profile'), next, { merge: true });
+    } catch (e: any) {
+      Alert.alert('Save Error', e?.message || 'Could not save.');
+    }
+  };
+
+  const toggleShare = (key: Mw.ShareKey) => {
+    saveProfile({ share: { ...profile.share, [key]: !profile.share[key] } });
+  };
+
+  const saveLog = async (date: string, patch: Partial<Mw.DayLog>) => {
+    if (!coupleId) return;
+    const current = logFor(date);
+    const next: Mw.DayLog = { ...current, ...patch, date };
+    setLogs((prev) => ({ ...prev, [date]: next }));
     try {
       await setDoc(
-        doc(db, 'couples', coupleId, 'cycle', 'current'),
+        doc(db, 'couples', coupleId, 'mweziLogs', date),
+        { ...next, ownerId: userId || null, updatedAt: new Date().toISOString() },
+        { merge: true }
+      );
+    } catch (e: any) {
+      Alert.alert('Log Error', e?.message || 'Could not save log.');
+    }
+  };
+
+  const toggleSymptom = (date: string, key: string) => {
+    const cur = logFor(date).symptoms || [];
+    const next = cur.includes(key) ? cur.filter((s) => s !== key) : [...cur, key];
+    saveLog(date, { symptoms: next });
+  };
+
+  const startPeriod = async (date: string) => {
+    if (!coupleId) return;
+    try {
+      await setDoc(
+        doc(db, 'couples', coupleId, 'mweziPeriods', date),
         {
-          lastPeriodDate,
-          cycleLength,
-          symptoms,
-          updatedAt: new Date().toISOString(),
-          updatedBy: userId || null,
+          startDate: date,
+          flow: 'medium',
+          ownerId: userId || null,
+          createdAt: new Date().toISOString(),
         },
         { merge: true }
       );
-      Alert.alert('Mwezi Care Synced 💕', 'Your partner can now see the cycle status.');
+      Alert.alert(
+        lang === 'sw' ? 'Hedhi imerekodiwa' : 'Period recorded',
+        lang === 'sw'
+          ? `Imeanza ${Mw.fmtShort(date, 'sw')}.`
+          : `Started ${Mw.fmtShort(date, 'en')}.`
+      );
     } catch (e: any) {
-      Alert.alert('Sync Error', e.message);
-    } finally {
-      setSaving(false);
+      Alert.alert('Save Error', e?.message || 'Could not save period.');
     }
   };
 
-  const startDateLabel = lastPeriodDate
-    ? parseDate(lastPeriodDate).toLocaleDateString(undefined, {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-      })
-    : 'Not set';
+  const endPeriod = async (date: string) => {
+    if (!coupleId) return;
+    const started = sortedPeriods.find((p) => p.startDate <= date);
+    if (!started) {
+      Alert.alert(
+        lang === 'sw' ? 'Hakuna hedhi' : 'No period found',
+        lang === 'sw'
+          ? 'Rekodi siku ya kwanza ya hedhi kwanza.'
+          : 'Set a period start day first.'
+      );
+      return;
+    }
+    if (date < started.startDate) return;
+    try {
+      await setDoc(
+        doc(db, 'couples', coupleId, 'mweziPeriods', started.startDate),
+        { startDate: started.startDate, endDate: date, updatedAt: new Date().toISOString() },
+        { merge: true }
+      );
+      Alert.alert(
+        lang === 'sw' ? 'Hedhi imemalizika' : 'Period end saved',
+        lang === 'sw'
+          ? `Imeisha ${Mw.fmtShort(date, 'sw')}.`
+          : `Ended ${Mw.fmtShort(date, 'en')}.`
+      );
+    } catch (e: any) {
+      Alert.alert('Save Error', e?.message || 'Could not update period.');
+    }
+  };
 
-  const nextPeriodIn = lastPeriodDate
-    ? Math.max(0, cycleLength - (dayOfCycle || 1) + 1)
-    : 0;
+  const removePeriod = async (startDate: string) => {
+    if (!coupleId) return;
+    try {
+      await deleteDoc(doc(db, 'couples', coupleId, 'mweziPeriods', startDate));
+    } catch (e: any) {
+      Alert.alert('Delete Error', e?.message || 'Could not delete period.');
+    }
+  };
+
+  // ---- Journal ------------------------------------------------------------
+
+  const saveJournalNote = async () => {
+    if (!coupleId || !userId) return;
+    if (!noteText.trim()) {
+      Alert.alert('Empty Note', 'Write something first.');
+      return;
+    }
+    try {
+      await addDoc(collection(db, 'couples', coupleId, 'mweziJournal'), {
+        ownerId: userId,
+        text: noteText.trim(),
+        mood: noteMood || '',
+        shared: false,
+        sharedId: '',
+        createdAt: new Date().toISOString(),
+      });
+      setNoteText('');
+      setNoteMood('');
+    } catch (e: any) {
+      Alert.alert('Save Error', e?.message || 'Could not save note.');
+    }
+  };
+
+  const shareJournalNote = async (note: Mw.JournalNote) => {
+    if (!coupleId || !userId || note.ownerId !== userId) return;
+    try {
+      if (note.shared && note.sharedId) {
+        await deleteDoc(doc(db, 'couples', coupleId, 'mweziShared', note.sharedId));
+        await updateDoc(doc(db, 'couples', coupleId, 'mweziJournal', note.id), {
+          shared: false,
+          sharedId: '',
+          updatedAt: new Date().toISOString(),
+        });
+      } else {
+        const ref = await addDoc(collection(db, 'couples', coupleId, 'mweziShared'), {
+          ownerId: userId,
+          journalId: note.id,
+          text: note.text,
+          mood: note.mood || '',
+          createdAt: note.createdAt || new Date().toISOString(),
+        });
+        await updateDoc(doc(db, 'couples', coupleId, 'mweziJournal', note.id), {
+          shared: true,
+          sharedId: ref.id,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+    } catch (e: any) {
+      Alert.alert('Share Error', e?.message || 'Could not change sharing.');
+    }
+  };
+
+  const deleteJournalNote = async (note: Mw.JournalNote) => {
+    if (!coupleId || note.ownerId !== userId) return;
+    try {
+      if (note.shared && note.sharedId) {
+        await deleteDoc(doc(db, 'couples', coupleId, 'mweziShared', note.sharedId));
+      }
+      await deleteDoc(doc(db, 'couples', coupleId, 'mweziJournal', note.id));
+    } catch (e: any) {
+      Alert.alert('Delete Error', e?.message || 'Could not delete note.');
+    }
+  };
+
+  const sendHelpMessage = async (text: string) => {
+    if (!coupleId || !userId) return;
+    try {
+      await addDoc(collection(db, 'couples', coupleId, 'messages'), {
+        senderId: userId,
+        text,
+        createdAt: serverTimestamp(),
+      });
+      Alert.alert(
+        lang === 'sw' ? 'Imetumwa' : 'Sent',
+        lang === 'sw' ? 'Ujumbe umetumwa kwenye Talk.' : 'Your message was sent to Talk.'
+      );
+    } catch (e: any) {
+      Alert.alert('Send Error', e?.message || 'Could not send message.');
+    }
+  };
+
+  const composed = Mw.composeMessage(feeling, needText, extraText, lang);
+
+  // ---- Doctor report ------------------------------------------------------
+
+  const reportText = useMemo(
+    () => Mw.buildDoctorReport(profile, periods, allLogs, today),
+    [profile, periods, allLogs, today]
+  );
+
+  const shareReport = async () => {
+    try {
+      await RNShare.share({ title: 'Mwezi Care doctor summary', message: reportText });
+    } catch {}
+  };
+
+  // ---- Calendar grid ------------------------------------------------------
+
+  const monthLabel = `${Mw.MONTHS_FULL[calMonth]} ${calYear}`;
+  const weekdays = lang === 'sw' ? Mw.WEEKDAYS_SW : Mw.WEEKDAYS_EN;
+  const firstWeekday = (new Date(calYear, calMonth, 1).getDay() + 6) % 7; // Monday first
+  const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
+  const cells: (string | null)[] = [];
+  for (let i = 0; i < firstWeekday; i++) cells.push(null);
+  for (let d = 1; d <= daysInMonth; d++) {
+    cells.push(Mw.toDateString(new Date(calYear, calMonth, d)));
+  }
+  while (cells.length % 7 !== 0) cells.push(null);
+
+  const shiftMonth = (delta: number) => {
+    let m = calMonth + delta;
+    let y = calYear;
+    if (m < 0) {
+      m = 11;
+      y -= 1;
+    } else if (m > 11) {
+      m = 0;
+      y += 1;
+    }
+    setCalMonth(m);
+    setCalYear(y);
+  };
+
+  const selectedLog = logFor(selectedDay);
+  const selectedPeriodHere = periods.find((p) => p.startDate === selectedDay);
+  const selectedPeriodEndHere = periods.find((p) => p.endDate === selectedDay);
+
+  // ---- Reusable bits ------------------------------------------------------
+
+  const card = [styles.card, { backgroundColor: colors.cardBg, borderColor: colors.border }];
+  const chip = (active: boolean) => [
+    styles.chip,
+    {
+      backgroundColor: active ? colors.primary : colors.background,
+      borderColor: active ? colors.primary : colors.border,
+    },
+  ];
+  const chipText = (active: boolean) => ({
+    color: active ? '#FFFFFF' : colors.inputText,
+    fontSize: 12,
+    fontWeight: active ? ('800' as const) : ('600' as const),
+  });
+
+  if (!coupleId) {
+    return (
+      <View style={[styles.center, { backgroundColor: colors.background }]}>
+        <Text style={{ color: colors.subText }}>Open a couple space first.</Text>
+      </View>
+    );
+  }
+
+  // =========================================================================
+  // PARTNER VIEW
+  // =========================================================================
+  const partnerView = view === 'partner';
+  if (partnerView) {
+    const share = profile.share;
+    const anythingShared = Object.values(share).some(Boolean);
+    const phaseInfo = pred ? Mw.getPhaseInfo(pred.phase.key, lang) : null;
+    const showLog = partnerLog && (share.symptoms || share.mood || share.energy || share.flow);
+
+    return (
+      <ScrollView
+        style={[styles.container, { backgroundColor: colors.background }]}
+        contentContainerStyle={styles.content}
+      >
+        <View style={styles.titleRow}>
+          <Heart color={colors.primary} size={20} fill={colors.primary} />
+          <Text style={[styles.screenTitle, { color: colors.headerText }]}>Mwezi Care · Partner View</Text>
+        </View>
+        <Text style={[styles.screenSub, { color: colors.subText }]}>
+          {isOwner
+            ? 'Preview: this is what your partner sees. Only items you share show here.'
+            : 'She controls what you see. Only items she shares show here.'}
+        </Text>
+
+        {!anythingShared && (
+          <View style={[card, { marginTop: 12 }]}>
+            <Text style={[styles.cardTitle, { color: colors.inputText }]}>
+              {lang === 'sw' ? 'Hakuna data iliyoshirikiwa' : 'No cycle data shared yet'}
+            </Text>
+            <Text style={[styles.body, { color: colors.subText }]}>
+              {lang === 'sw'
+                ? 'Kwa sasa unaona tips za jumla tu. Yeye anaweza kushiriki awamu, wigo wa hedhi, dalili, hisia, nguvu au damu kwenye Share Settings.'
+                : 'For now you see general tips only. She can share her phase, period window, symptoms, mood, energy or flow in Share Settings.'}
+            </Text>
+          </View>
+        )}
+
+        {share.phase && pred && phaseInfo && (
+          <View style={[card, { marginTop: 12 }]}>
+            <Text style={[styles.cardTitle, { color: colors.inputText }]}>
+              {lang === 'sw' ? 'Awamu ya sasa' : 'Current phase'}
+            </Text>
+            <Text style={[styles.bigText, { color: colors.primary }]}>{phaseInfo.name}</Text>
+            <Text style={[styles.body, { color: colors.subText }]}>{phaseInfo.tip}</Text>
+            <Text style={[styles.miniLabel, { color: colors.inputText }]}>
+              {lang === 'sw' ? 'Jinsi ya kusaidia' : 'How to help'}
+            </Text>
+            {phaseInfo.help.map((h) => (
+              <Text key={h} style={[styles.bullet, { color: colors.subText }]}>• {h}</Text>
+            ))}
+            <Text style={[styles.warnText, { color: '#B7791F' }]}>{phaseInfo.notSay}</Text>
+          </View>
+        )}
+
+        {share.periodWindow && pred && (
+          <View style={[card, { marginTop: 12 }]}>
+            <Text style={[styles.cardTitle, { color: colors.inputText }]}>
+              {lang === 'sw' ? 'Wakati wa hedhi' : 'Period window'}
+            </Text>
+            <Text style={[styles.bigText, { color: colors.primary }]}>
+              {Mw.periodWindowText(pred, lang)}
+            </Text>
+            <Text style={[styles.body, { color: colors.subText }]}>
+              {lang === 'sw'
+                ? 'Hii ni wigo wa makadirio, si tarehe kamili. Mizunguko hubadilika.'
+                : 'This is an estimated range, not an exact date. Cycles change.'}
+            </Text>
+          </View>
+        )}
+
+        {showLog && partnerLog && (
+          <View style={[card, { marginTop: 12 }]}>
+            <Text style={[styles.cardTitle, { color: colors.inputText }]}>
+              {lang === 'sw' ? `Alichoshiriki (${partnerLogDate})` : `Shared log (${partnerLogDate})`}
+            </Text>
+            {share.symptoms && (
+              <Text style={[styles.body, { color: colors.subText }]}>
+                {lang === 'sw' ? 'Dalili: ' : 'Symptoms: '}
+                {partnerLog.symptoms.length
+                  ? partnerLog.symptoms.map((s) => Mw.symptomLabel(s, lang)).join(', ')
+                  : lang === 'sw' ? 'Hakuna' : 'None'}
+              </Text>
+            )}
+            {share.mood && (
+              <Text style={[styles.body, { color: colors.subText }]}>
+                {lang === 'sw' ? 'Hisia: ' : 'Mood: '}
+                {partnerLog.mood ? Mw.moodLabel(partnerLog.mood, lang) : lang === 'sw' ? 'Hakuna' : 'None'}
+              </Text>
+            )}
+            {share.energy && (
+              <Text style={[styles.body, { color: colors.subText }]}>
+                {lang === 'sw' ? 'Nguvu: ' : 'Energy: '}
+                {partnerLog.energy ? Mw.labelOf(Mw.ENERGIES, partnerLog.energy, lang) : lang === 'sw' ? 'Hakuna' : 'None'}
+              </Text>
+            )}
+            {share.flow && (
+              <Text style={[styles.body, { color: colors.subText }]}>
+                {lang === 'sw' ? 'Damu: ' : 'Flow: '}
+                {partnerLog.flow ? Mw.labelOf(Mw.FLOWS, partnerLog.flow, lang) : lang === 'sw' ? 'Hakuna' : 'None'}
+              </Text>
+            )}
+            {share.symptoms && (partnerLog.symptoms || []).length > 0 && (
+              <>
+                <Text style={[styles.miniLabel, { color: colors.inputText }]}>
+                  {lang === 'sw' ? 'Jinsi ya kusaidia' : 'How to help'}
+                </Text>
+                {partnerLog.symptoms.map((s) => {
+                  const help = Mw.HELP_ACTIONS[s];
+                  if (!help) return null;
+                  return (
+                    <Text key={s} style={[styles.bullet, { color: colors.subText }]}>
+                      • {lang === 'sw' ? help.sw : help.en}
+                    </Text>
+                  );
+                })}
+              </>
+            )}
+          </View>
+        )}
+
+        {sharedNotes.length > 0 && (
+          <View style={[card, { marginTop: 12 }]}>
+            <Text style={[styles.cardTitle, { color: colors.inputText }]}>
+              {lang === 'sw' ? 'Noti alizoshiriki' : 'Notes she shared'}
+            </Text>
+            {sharedNotes.map((n) => (
+              <View key={n.id} style={[styles.noteBox, { borderColor: colors.border }]}>
+                <Text style={[styles.body, { color: colors.inputText }]}>{n.text}</Text>
+                {!!n.mood && (
+                  <Text style={[styles.tiny, { color: colors.subText }]}>
+                    {Mw.moodLabel(n.mood, lang)} · {n.createdAt ? Mw.fmtShort(n.createdAt.slice(0, 10), lang) : ''}
+                  </Text>
+                )}
+              </View>
+            ))}
+          </View>
+        )}
+
+        {/* Partner education cards */}
+        <Text style={[styles.sectionTitle, { color: colors.headerText, marginTop: 18 }]}>
+          {lang === 'sw' ? 'Masomo mafupi' : 'Short lessons'}
+        </Text>
+        {Mw.PARTNER_CARDS.map((c) => (
+          <View key={c.title} style={[card, { marginTop: 10 }]}>
+            <Text style={[styles.cardTitle, { color: colors.inputText }]}>
+              {lang === 'sw' ? c.titleSw : c.title}
+            </Text>
+            <Text style={[styles.body, { color: colors.subText }]}>
+              {lang === 'sw' ? c.bodySw : c.body}
+            </Text>
+          </View>
+        ))}
+
+        <View style={[card, { marginTop: 12 }]}>
+          <Text style={[styles.cardTitle, { color: colors.inputText }]}>
+            {lang === 'sw' ? 'Hesabu rahisi ya mzunguko' : 'Simple cycle math'}
+          </Text>
+          {(lang === 'sw'
+            ? [
+                'Mzunguko = siku ya kwanza ya hedhi hadi siku ya kwanza ya hedhi inayofuata.',
+                'Ovulation huwa karibu siku 14 kabla ya hedhi inayofuata.',
+                'Utabiri ni makadirio. Si siku kamili.',
+                'Kinga kamili: app hii haitoshi. Tumia kondomu au kliniki.',
+              ]
+            : [
+                'Cycle = first day of one period to the first day of the next.',
+                'Ovulation is about 14 days before the next period.',
+                'Predictions are estimates. Not exact days.',
+                'Not perfect birth control: use condoms or a clinic for family planning.',
+              ]
+          ).map((line) => (
+            <Text key={line} style={[styles.bullet, { color: colors.subText }]}>• {line}</Text>
+          ))}
+        </View>
+
+        <View style={[card, { marginTop: 12 }]}>
+          <Text style={[styles.cardTitle, { color: colors.inputText }]}>
+            {lang === 'sw' ? 'Nini usiseme' : 'What not to say'}
+          </Text>
+          {(lang === 'sw' ? NOT_SAY_SW : NOT_SAY).map((line) => (
+            <Text key={line} style={[styles.bullet, { color: colors.subText }]}>✗ {line}</Text>
+          ))}
+        </View>
+
+        <TouchableOpacity
+          style={[styles.linkBtn, { borderColor: colors.border, backgroundColor: colors.cardBg }]}
+          onPress={() => {
+            if (isOwner) {
+              setView('her');
+            } else {
+              Alert.alert('Partner View', 'Only the profile owner can edit this space.');
+            }
+          }}
+        >
+          <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 12 }}>
+            {isOwner ? (lang === 'sw' ? 'Rudi kwenye My Care' : 'Back to My Care') : lang === 'sw' ? 'Ona maelezo' : 'View settings'}
+          </Text>
+        </TouchableOpacity>
+      </ScrollView>
+    );
+  }
+
+  // =========================================================================
+  // HER CARE
+  // =========================================================================
+  const tabs: { key: Tab; label: string }[] = [
+    { key: 'calendar', label: lang === 'sw' ? 'Kalenda' : 'Calendar' },
+    { key: 'log', label: lang === 'sw' ? 'Leo' : 'Today' },
+    { key: 'insights', label: lang === 'sw' ? 'Ufahamu' : 'Insights' },
+    { key: 'journal', label: lang === 'sw' ? 'Shajara' : 'Journal' },
+    { key: 'learn', label: lang === 'sw' ? 'Jifunze' : 'Learn' },
+    { key: 'sos', label: 'SOS' },
+  ];
 
   return (
     <ScrollView
       style={[styles.container, { backgroundColor: colors.background }]}
       contentContainerStyle={styles.content}
+      keyboardShouldPersistTaps="handled"
     >
-      <View style={[styles.headerCard, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
-        <View style={styles.titleRow}>
-          <Calendar color={colors.headerText} size={22} />
-          <Text style={[styles.title, { color: colors.headerText }]}>Mwezi Care</Text>
-        </View>
-        <Text style={[styles.subtitle, { color: colors.subText }]}>
-          Shared cycle tracking for you and your partner
-        </Text>
-
-        {loaded && lastPeriodDate ? (
-          <View style={styles.progressContainer}>
-            <View style={styles.progressRow}>
-              <Text style={[styles.phaseTag, { color: colors.primary }]}>
-                Day {dayOfCycle} of {cycleLength}
-              </Text>
-              <Text style={[styles.phaseName, { color: colors.subText }]}>{phase.name}</Text>
-            </View>
-            <View
-              style={[
-                styles.progressBarBackground,
-                { backgroundColor: colors.background, borderColor: colors.border },
-              ]}
-            >
-              <View
-                style={[
-                  styles.progressBarFill,
-                  { backgroundColor: colors.primary, width: `${(dayOfCycle / cycleLength) * 100}%` },
-                ]}
-              />
-            </View>
-            <Text style={[styles.nextPeriodText, { color: colors.subText }]}>
-              Next period in about {nextPeriodIn} day{nextPeriodIn === 1 ? '' : 's'}
+      {/* Header */}
+      <View style={styles.titleRow}>
+        <Calendar color={colors.headerText} size={20} />
+        <Text style={[styles.screenTitle, { color: colors.headerText }]}>Mwezi Care</Text>
+        <View style={{ flex: 1 }} />
+        {isOwner && (
+          <TouchableOpacity
+            style={[styles.langBtn, { borderColor: colors.border, backgroundColor: colors.cardBg }]}
+            onPress={() => saveProfile({ lang: lang === 'en' ? 'sw' : 'en' })}
+          >
+            <Text style={{ color: colors.primary, fontSize: 11, fontWeight: '800' }}>
+              {lang === 'en' ? 'EN · SW' : 'SW · EN'}
             </Text>
-          </View>
-        ) : (
-          <View style={[styles.emptyBox, { backgroundColor: colors.background, borderColor: colors.border }]}>
-            <Text style={[styles.emptyText, { color: colors.subText }]}>
-              {loaded
-                ? 'No cycle data yet. Set the period start date to begin tracking.'
-                : 'Loading cycle data...'}
-            </Text>
-          </View>
+          </TouchableOpacity>
         )}
       </View>
+      <Text style={[styles.screenSub, { color: colors.subText }]}>
+        {lang === 'sw'
+          ? 'Kalenda, dalili na ufahamu. Data yako ni yako; unachagua kushiriki nini.'
+          : 'Calendar, symptoms and insights. Your data is yours; you choose what to share.'}
+      </Text>
 
-      {/* Cycle dates and length controls */}
-      <View style={[styles.card, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
-        <Text style={[styles.cardTitle, { color: colors.inputText }]}>Cycle Details</Text>
-
-        <View style={styles.controlRow}>
-          <Text style={[styles.controlLabel, { color: colors.subText }]}>Period started</Text>
-          <View style={styles.stepperRow}>
-            <TouchableOpacity
-              style={[styles.stepBtn, { backgroundColor: colors.background, borderColor: colors.border }]}
-              onPress={() => shiftStartDate(-1)}
-            >
-              <Text style={[styles.stepText, { color: colors.inputText }]}>-1d</Text>
-            </TouchableOpacity>
-            <Text style={[styles.controlValue, { color: colors.inputText }]}>{startDateLabel}</Text>
-            <TouchableOpacity
-              style={[styles.stepBtn, { backgroundColor: colors.background, borderColor: colors.border }]}
-              onPress={() => shiftStartDate(1)}
-            >
-              <Text style={[styles.stepText, { color: colors.inputText }]}>+1d</Text>
-            </TouchableOpacity>
-          </View>
+      {isOwner && (
+        <View style={[styles.segment, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
+          <TouchableOpacity
+            style={[styles.segmentBtn, view === 'her' && { backgroundColor: colors.primary }]}
+            onPress={() => setView('her')}
+          >
+            <User color={view === 'her' ? '#FFF' : colors.subText} size={14} />
+            <Text style={[styles.segmentText, { color: view === 'her' ? '#FFF' : colors.subText }]}>
+              {lang === 'sw' ? 'Yangu' : 'My Care'}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.segmentBtn, partnerView && { backgroundColor: colors.primary }]}
+            onPress={() => setView('partner')}
+          >
+            <Eye color={partnerView ? '#FFF' : colors.subText} size={14} />
+            <Text style={[styles.segmentText, { color: partnerView ? '#FFF' : colors.subText }]}>
+              {lang === 'sw' ? 'Mpenzi' : 'Partner View'}
+            </Text>
+          </TouchableOpacity>
         </View>
+      )}
 
-        <TouchableOpacity
-          style={[styles.todayBtn, { backgroundColor: colors.primary }]}
-          onPress={() => setLastPeriodDate(today)}
-        >
-          <Text style={styles.todayBtnText}>Period started today</Text>
-        </TouchableOpacity>
-
-        <View style={styles.controlRow}>
-          <Text style={[styles.controlLabel, { color: colors.subText }]}>Cycle length</Text>
-          <View style={styles.stepperRow}>
-            <TouchableOpacity
-              style={[styles.stepBtn, { backgroundColor: colors.background, borderColor: colors.border }]}
-              onPress={() => adjustCycleLength(-1)}
-            >
-              <Text style={[styles.stepText, { color: colors.inputText }]}>-</Text>
-            </TouchableOpacity>
-            <Text style={[styles.controlValue, { color: colors.inputText }]}>{cycleLength} days</Text>
-            <TouchableOpacity
-              style={[styles.stepBtn, { backgroundColor: colors.background, borderColor: colors.border }]}
-              onPress={() => adjustCycleLength(1)}
-            >
-              <Text style={[styles.stepText, { color: colors.inputText }]}>+</Text>
-            </TouchableOpacity>
-          </View>
+      {!loaded ? (
+        <View style={styles.loadingBox}>
+          <ActivityIndicator color={colors.primary} />
         </View>
-      </View>
+      ) : (
+        <>
+          {/* Tabs (horizontal) */}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 12 }}>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              {tabs.map((t) => {
+                const active = tab === t.key;
+                return (
+                  <TouchableOpacity
+                    key={t.key}
+                    style={[
+                      styles.tabChip,
+                      {
+                        backgroundColor: active ? colors.primary : colors.cardBg,
+                        borderColor: active ? colors.primary : colors.border,
+                      },
+                    ]}
+                    onPress={() => setTab(t.key)}
+                  >
+                    <Text style={{ color: active ? '#FFF' : colors.subText, fontSize: 12, fontWeight: '800' }}>
+                      {t.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </ScrollView>
 
-      {/* Partner empathy tip based on the real phase */}
-      <View style={[styles.tipCard, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
-        <View style={styles.tipHeader}>
-          <Heart color={colors.primary} size={18} fill={colors.primary} />
-          <Text style={[styles.tipTitle, { color: colors.inputText }]}>Partner Care Tip</Text>
-        </View>
-        <Text style={[styles.tipText, { color: colors.subText }]}>{phase.tip}</Text>
-      </View>
+          {/* ===================== CALENDAR ===================== */}
+          {tab === 'calendar' && (
+            <View>
+              <View style={[card, { marginTop: 12 }]}>
+                <View style={styles.calHeader}>
+                  <TouchableOpacity
+                    style={[styles.navBtn, { backgroundColor: colors.background, borderColor: colors.border }]}
+                    onPress={() => shiftMonth(-1)}
+                  >
+                    <ChevronLeft color={colors.inputText} size={18} />
+                  </TouchableOpacity>
+                  <View style={{ alignItems: 'center', flex: 1 }}>
+                    <Text style={[styles.calMonth, { color: colors.headerText }]}>{monthLabel}</Text>
+                    <Text style={[styles.tiny, { color: colors.subText }]}>
+                      {lang === 'sw' ? 'Chagua mwezi' : 'Choose month'}
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    style={[styles.navBtn, { backgroundColor: colors.background, borderColor: colors.border }]}
+                    onPress={() => shiftMonth(1)}
+                  >
+                    <ChevronRight color={colors.inputText} size={18} />
+                  </TouchableOpacity>
+                </View>
 
-      {/* Symptoms */}
-      <View style={styles.section}>
-        <View style={styles.sectionTitleRow}>
-          <Sparkles color={colors.headerText} size={18} />
-          <Text style={[styles.sectionTitle, { color: colors.inputText }]}>Log Today's Symptoms</Text>
-        </View>
-        <View style={styles.symptomGrid}>
-          {SYMPTOM_OPTIONS.map((item) => {
-            const isSelected = symptoms.includes(item);
-            return (
-              <TouchableOpacity
-                key={item}
-                style={[
-                  styles.symptomChip,
-                  {
-                    backgroundColor: isSelected ? colors.primary : colors.cardBg,
-                    borderColor: isSelected ? colors.primary : colors.border,
-                  },
-                ]}
-                onPress={() => toggleSymptom(item)}
-              >
-                <Text
-                  style={{
-                    fontSize: 12,
-                    fontWeight: isSelected ? '800' : '600',
-                    color: isSelected ? '#FFF' : colors.inputText,
+                {/* Month chips Jan - Dec */}
+                <View style={styles.monthGrid}>
+                  {Mw.MONTHS.map((m, idx) => {
+                    const active = idx === calMonth;
+                    return (
+                      <TouchableOpacity
+                        key={m.short}
+                        style={[
+                          styles.monthChip,
+                          {
+                            backgroundColor: active ? colors.primary : colors.background,
+                            borderColor: active ? colors.primary : colors.border,
+                          },
+                        ]}
+                        onPress={() => setCalMonth(idx)}
+                      >
+                        <Text
+                          style={{
+                            color: active ? '#FFF' : colors.subText,
+                            fontSize: 10,
+                            fontWeight: '800',
+                          }}
+                        >
+                          {lang === 'sw' ? m.sw : m.short}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+
+                {/* Year selector */}
+                <View style={styles.yearRow}>
+                  <TouchableOpacity
+                    style={[styles.navBtn, { backgroundColor: colors.background, borderColor: colors.border }]}
+                    onPress={() => setCalYear((y) => y - 1)}
+                  >
+                    <ChevronLeft color={colors.inputText} size={18} />
+                  </TouchableOpacity>
+                  <Text style={[styles.yearText, { color: colors.inputText }]}>{calYear}</Text>
+                  <TouchableOpacity
+                    style={[styles.navBtn, { backgroundColor: colors.background, borderColor: colors.border }]}
+                    onPress={() => setCalYear((y) => y + 1)}
+                  >
+                    <ChevronRight color={colors.inputText} size={18} />
+                  </TouchableOpacity>
+                </View>
+
+                {/* Weekdays */}
+                <View style={styles.weekRow}>
+                  {weekdays.map((w) => (
+                    <Text key={w} style={[styles.weekDay, { color: colors.subText }]}>
+                      {w}
+                    </Text>
+                  ))}
+                </View>
+
+                {/* Days */}
+                <View style={styles.daysGrid}>
+                  {cells.map((dateStr, idx) => {
+                    if (!dateStr) {
+                      return <View key={`empty-${idx}`} style={styles.dayCell} />;
+                    }
+                    const isToday = dateStr === today;
+                    const isSelected = dateStr === selectedDay;
+                    const isLoggedPeriod = loggedPeriodDays.has(dateStr);
+                    const isPredicted = predictedPeriodRange.has(dateStr);
+                    const isFertile = fertileRange.has(dateStr);
+                    let bg = 'transparent';
+                    if (isLoggedPeriod) bg = '#E53E3E';
+                    else if (isPredicted) bg = '#FEB2B2';
+                    else if (isFertile) bg = '#9AE6B4';
+                    return (
+                      <TouchableOpacity
+                        key={dateStr}
+                        style={[
+                          styles.dayCell,
+                          styles.dayCircle,
+                          {
+                            backgroundColor: bg,
+                            borderColor: isSelected ? colors.primary : isToday ? colors.primary : 'transparent',
+                            borderWidth: isSelected ? 2 : isToday ? 1 : 0,
+                          },
+                        ]}
+                        onPress={() => setSelectedDay(dateStr)}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 12,
+                            fontWeight: isToday || isSelected ? '900' : '600',
+                            color: isLoggedPeriod
+                              ? '#FFF'
+                              : isPredicted
+                              ? '#742A2A'
+                              : isFertile
+                              ? '#22543D'
+                              : colors.inputText,
+                          }}
+                        >
+                          {Number(dateStr.slice(8, 10))}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+
+                {/* Legend */}
+                <View style={styles.legendRow}>
+                  <View style={styles.legendItem}>
+                    <View style={[styles.legendDot, { backgroundColor: '#E53E3E' }]} />
+                    <Text style={[styles.tiny, { color: colors.subText }]}>
+                      {lang === 'sw' ? 'Hedhi iliyorekodiwa' : 'Logged period'}
+                    </Text>
+                  </View>
+                  <View style={styles.legendItem}>
+                    <View style={[styles.legendDot, { backgroundColor: '#FEB2B2' }]} />
+                    <Text style={[styles.tiny, { color: colors.subText }]}>
+                      {lang === 'sw' ? 'Wigo wa hedhi' : 'Predicted window'}
+                    </Text>
+                  </View>
+                  <View style={styles.legendItem}>
+                    <View style={[styles.legendDot, { backgroundColor: '#9AE6B4' }]} />
+                    <Text style={[styles.tiny, { color: colors.subText }]}>
+                      {lang === 'sw' ? 'Uwezekano wa uzazi' : 'Fertile estimate'}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+
+              {/* Summary */}
+              <View style={[card, { marginTop: 12 }]}>
+                <Text style={[styles.cardTitle, { color: colors.inputText }]}>
+                  {lang === 'sw' ? 'Muhtasari' : 'Summary'}
+                </Text>
+                {pred ? (
+                  <>
+                    <Text style={[styles.bigText, { color: colors.primary }]}>
+                      {lang === 'sw'
+                        ? `Siku ${pred.dayOfCycle} ya mzunguko`
+                        : `Day ${pred.dayOfCycle} of your cycle`}
+                    </Text>
+                    <Text style={[styles.body, { color: colors.subText }]}>{pred.phase.name}</Text>
+                    <Text style={[styles.body, { color: colors.inputText, fontWeight: '700' }]}>
+                      {Mw.periodWindowText(pred, lang)}
+                    </Text>
+                    <Text style={[styles.body, { color: colors.subText }]}>
+                      {lang === 'sw'
+                        ? `Mzunguko wa wastani: siku ${pred.avgCycle}. Wigo: ±${pred.spread} siku.`
+                        : `Average cycle: ${pred.avgCycle} days. Range: ±${pred.spread} days.`}
+                    </Text>
+                    <Text style={[styles.tiny, { color: colors.subText }]}>
+                      {lang === 'sw'
+                        ? 'Utabiri ni makadirio tu. Mizunguko isiyo kawaida haiwezi kutarajiwa kwa siku moja.'
+                        : 'Predictions are estimates only. Irregular cycles cannot be predicted to one exact day.'}
+                    </Text>
+                  </>
+                ) : (
+                  <Text style={[styles.body, { color: colors.subText }]}>
+                    {lang === 'sw'
+                      ? 'Bado hakuna data ya hedhi. Chagua siku kwenye kalenda na ubonyeze "Hedhi ilianza".'
+                      : 'No period data yet. Tap a day on the calendar and press "Period started".'}
+                  </Text>
+                )}
+              </View>
+
+              {/* Selected day actions */}
+              <View style={[card, { marginTop: 12 }]}>
+                <Text style={[styles.cardTitle, { color: colors.inputText }]}>
+                  {lang === 'sw' ? 'Siku iliyochaguliwa: ' : 'Selected day: '}
+                  {Mw.fmtShort(selectedDay, lang)}
+                </Text>
+                {selectedLog.symptoms.length > 0 || selectedLog.mood || selectedLog.flow ? (
+                  <Text style={[styles.body, { color: colors.subText }]}>
+                    {selectedLog.symptoms.map((s) => Mw.symptomLabel(s, lang)).join(', ')}
+                    {selectedLog.mood ? ` · ${Mw.moodLabel(selectedLog.mood, lang)}` : ''}
+                  </Text>
+                ) : (
+                  <Text style={[styles.tiny, { color: colors.subText }]}>
+                    {lang === 'sw' ? 'Hakuna kumbukumbu ya siku hii.' : 'No log for this day.'}
+                  </Text>
+                )}
+
+                <View style={styles.btnRow}>
+                  <TouchableOpacity
+                    style={[styles.primaryBtn, { backgroundColor: '#E53E3E', flex: 1 }]}
+                    onPress={() => startPeriod(selectedDay)}
+                  >
+                    <Text style={styles.primaryBtnText}>
+                      {lang === 'sw' ? 'Hedhi ilianza' : 'Period started'}
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.outlineBtn, { borderColor: colors.border, flex: 1 }]}
+                    onPress={() => endPeriod(selectedDay)}
+                  >
+                    <Text style={{ color: colors.inputText, fontWeight: '800', fontSize: 12 }}>
+                      {lang === 'sw' ? 'Hedhi iliisha' : 'Period ended'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+
+                {selectedPeriodHere && (
+                  <TouchableOpacity
+                    style={[styles.outlineBtn, { borderColor: '#E53E3E', marginTop: 8 }]}
+                    onPress={() => removePeriod(selectedPeriodHere.startDate)}
+                  >
+                    <Text style={{ color: '#E53E3E', fontWeight: '800', fontSize: 12 }}>
+                      {lang === 'sw' ? 'Ondoa kumbukumbu ya hedhi' : 'Remove this period start'}
+                    </Text>
+                  </TouchableOpacity>
+                )}
+                {!selectedPeriodHere && selectedPeriodEndHere && (
+                  <Text style={[styles.tiny, { color: colors.subText, marginTop: 6 }]}>
+                    {lang === 'sw' ? 'Hedhi iliisha siku hii.' : 'Period ended on this day.'}
+                  </Text>
+                )}
+
+                <TouchableOpacity
+                  style={[styles.primaryBtn, { backgroundColor: colors.primary, marginTop: 8 }]}
+                  onPress={() => {
+                    setLogDate(selectedDay);
+                    setTab('log');
                   }}
                 >
-                  {item}
-                </Text>
-                {isSelected && <CheckCircle2 color="#FFF" size={15} style={{ marginLeft: 5 }} />}
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-      </View>
+                  <Text style={styles.primaryBtnText}>
+                    {lang === 'sw' ? 'Rekodi dalili za siku hii' : 'Log this day'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
 
-      <TouchableOpacity
-        style={[styles.syncBtn, { backgroundColor: colors.primary }, saving && { opacity: 0.7 }]}
-        onPress={handleSyncCycle}
-        disabled={saving}
-      >
-        <Text style={styles.syncBtnText}>{saving ? 'Syncing...' : 'Update & Sync With Partner 💕'}</Text>
-      </TouchableOpacity>
+              {/* Period history */}
+              <View style={[card, { marginTop: 12 }]}>
+                <Text style={[styles.cardTitle, { color: colors.inputText }]}>
+                  {lang === 'sw' ? 'Historia ya hedhi' : 'Period history'}
+                </Text>
+                {sortedPeriods.length === 0 ? (
+                  <Text style={[styles.tiny, { color: colors.subText }]}>
+                    {lang === 'sw' ? 'Hakuna bado.' : 'None yet.'}
+                  </Text>
+                ) : (
+                  sortedPeriods.slice(0, 8).map((p) => {
+                    const len = p.endDate
+                      ? Mw.daysDiff(Mw.parseDate(p.startDate), Mw.parseDate(p.endDate)) + 1
+                      : null;
+                    return (
+                      <View key={p.startDate} style={styles.historyRow}>
+                        <Text style={[styles.body, { color: colors.inputText }]}>
+                          {Mw.fmtShort(p.startDate, lang)}
+                          {p.endDate ? ` → ${Mw.fmtShort(p.endDate, lang)}` : ''}
+                          {len ? ` (${len}d)` : ''}
+                        </Text>
+                        <TouchableOpacity onPress={() => removePeriod(p.startDate)}>
+                          <Text style={{ color: '#E53E3E', fontSize: 11, fontWeight: '700' }}>
+                            {lang === 'sw' ? 'Ondoa' : 'Remove'}
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+                    );
+                  })
+                )}
+              </View>
+            </View>
+          )}
+
+          {/* ===================== TODAY LOG ===================== */}
+          {tab === 'log' && (
+            <View>
+              <View style={[card, { marginTop: 12 }]}>
+                <View style={styles.calHeader}>
+                  <TouchableOpacity
+                    style={[styles.navBtn, { backgroundColor: colors.background, borderColor: colors.border }]}
+                    onPress={() => setLogDate(Mw.addDays(logDate, -1))}
+                  >
+                    <ChevronLeft color={colors.inputText} size={18} />
+                  </TouchableOpacity>
+                  <View style={{ alignItems: 'center', flex: 1 }}>
+                    <Text style={[styles.calMonth, { color: colors.headerText }]}>
+                      {Mw.fmtShort(logDate, lang)}
+                    </Text>
+                    <Text style={[styles.tiny, { color: colors.subText }]}>
+                      {logDate === today
+                        ? lang === 'sw' ? 'Leo' : 'Today'
+                        : lang === 'sw' ? 'Siku iliyochaguliwa' : 'Selected day'}
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    style={[styles.navBtn, { backgroundColor: colors.background, borderColor: colors.border }]}
+                    onPress={() => setLogDate(Mw.addDays(logDate, 1))}
+                  >
+                    <ChevronRight color={colors.inputText} size={18} />
+                  </TouchableOpacity>
+                </View>
+
+                <Text style={[styles.miniLabel, { color: colors.inputText }]}>
+                  {lang === 'sw' ? 'Nahisi nini? (dalili)' : 'How do I feel? (symptoms)'}
+                </Text>
+                <View style={styles.chipWrap}>
+                  {Mw.SYMPTOMS.map((s) => {
+                    const active = logFor(logDate).symptoms.includes(s.key);
+                    return (
+                      <TouchableOpacity
+                        key={s.key}
+                        style={chip(active)}
+                        onPress={() => toggleSymptom(logDate, s.key)}
+                      >
+                        <Text style={chipText(active)}>
+                          {s.emoji} {lang === 'sw' ? s.sw : s.en}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+
+                <Text style={[styles.miniLabel, { color: colors.inputText }]}>
+                  {lang === 'sw' ? 'Hisia (mood)' : 'Mood'}
+                </Text>
+                <View style={styles.chipWrap}>
+                  {Mw.MOODS.map((m) => {
+                    const active = logFor(logDate).mood === m.key;
+                    return (
+                      <TouchableOpacity
+                        key={m.key}
+                        style={chip(active)}
+                        onPress={() => saveLog(logDate, { mood: active ? '' : m.key })}
+                      >
+                        <Text style={chipText(active)}>
+                          {m.emoji} {lang === 'sw' ? m.sw : m.en}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+
+                <Text style={[styles.miniLabel, { color: colors.inputText }]}>
+                  {lang === 'sw' ? 'Nguvu (energy)' : 'Energy'}
+                </Text>
+                <View style={styles.chipWrap}>
+                  {Mw.ENERGIES.map((e) => {
+                    const active = logFor(logDate).energy === e.key;
+                    return (
+                      <TouchableOpacity
+                        key={e.key}
+                        style={chip(active)}
+                        onPress={() => saveLog(logDate, { energy: active ? undefined : e.key })}
+                      >
+                        <Text style={chipText(active)}>{lang === 'sw' ? e.sw : e.en}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+
+                <Text style={[styles.miniLabel, { color: colors.inputText }]}>
+                  {lang === 'sw' ? 'Kiwango cha damu' : 'Flow'}
+                </Text>
+                <View style={styles.chipWrap}>
+                  {Mw.FLOWS.map((f) => {
+                    const active = logFor(logDate).flow === f.key;
+                    return (
+                      <TouchableOpacity
+                        key={f.key}
+                        style={chip(active)}
+                        onPress={() => saveLog(logDate, { flow: active ? undefined : f.key })}
+                      >
+                        <Text style={chipText(active)}>{lang === 'sw' ? f.sw : f.en}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+
+                <Text style={[styles.miniLabel, { color: colors.inputText }]}>
+                  {lang === 'sw' ? 'Maumivu' : 'Pain'}
+                </Text>
+                <View style={styles.chipWrap}>
+                  {Mw.PAINS.map((p) => {
+                    const active = logFor(logDate).pain === p.key;
+                    return (
+                      <TouchableOpacity
+                        key={p.key}
+                        style={chip(active)}
+                        onPress={() => saveLog(logDate, { pain: active ? undefined : p.key })}
+                      >
+                        <Text style={chipText(active)}>{lang === 'sw' ? p.sw : p.en}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+
+                {logFor(logDate).pain === 'severe' && (
+                  <Text style={[styles.warnText, { color: '#B7791F' }]}>
+                    {lang === 'sw'
+                      ? 'Maumivu makali yanayorudi: tafadhali muone daktari.'
+                      : 'Severe pain that repeats: please see a doctor.'}
+                  </Text>
+                )}
+              </View>
+
+              {/* Ovulation signals */}
+              <View style={[card, { marginTop: 12 }]}>
+                <Text style={[styles.cardTitle, { color: colors.inputText }]}>
+                  {lang === 'sw' ? 'Dalili za ovulation' : 'Ovulation signals'}
+                </Text>
+                <Text style={[styles.tiny, { color: colors.subText, marginBottom: 6 }]}>
+                  {lang === 'sw'
+                    ? 'Hiari. Hizi husaidia hasa kama mzunguko si wa kawaida. Kalenda peke yake mara nyingi hukosea.'
+                    : 'Optional. These help most when cycles are irregular. A calendar alone is often wrong.'}
+                </Text>
+
+                <Text style={[styles.miniLabel, { color: colors.inputText }]}>
+                  {lang === 'sw' ? 'Mucus (ute wa uke)' : 'Cervical mucus'}
+                </Text>
+                <View style={styles.chipWrap}>
+                  {Mw.MUCUS.map((m) => {
+                    const active = logFor(logDate).mucus === m.key;
+                    return (
+                      <TouchableOpacity
+                        key={m.key}
+                        style={chip(active)}
+                        onPress={() => saveLog(logDate, { mucus: active ? undefined : m.key })}
+                      >
+                        <Text style={chipText(active)}>{lang === 'sw' ? m.sw : m.en}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+
+                <Text style={[styles.miniLabel, { color: colors.inputText }]}>
+                  {lang === 'sw' ? 'Kipimo cha LH (strip)' : 'LH strip'}
+                </Text>
+                <View style={styles.chipWrap}>
+                  {(['negative', 'positive'] as const).map((v) => {
+                    const active = logFor(logDate).lh === v;
+                    return (
+                      <TouchableOpacity
+                        key={v}
+                        style={chip(active)}
+                        onPress={() => saveLog(logDate, { lh: active ? undefined : v })}
+                      >
+                        <Text style={chipText(active)}>
+                          {v === 'positive'
+                            ? lang === 'sw' ? 'Chanya' : 'Positive'
+                            : lang === 'sw' ? 'Hasi' : 'Negative'}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+
+                <Text style={[styles.miniLabel, { color: colors.inputText }]}>
+                  {lang === 'sw' ? 'Joto la mwili (BBT °C)' : 'Temperature (BBT °C)'}
+                </Text>
+                <TextInput
+                  style={[
+                    styles.input,
+                    {
+                      backgroundColor: colors.background,
+                      borderColor: colors.border,
+                      color: colors.inputText,
+                    },
+                  ]}
+                  placeholder="e.g. 36.5"
+                  placeholderTextColor={colors.subText}
+                  keyboardType="decimal-pad"
+                  value={logFor(logDate).bbt || ''}
+                  onChangeText={(t) => saveLog(logDate, { bbt: t })}
+                />
+
+                <Text style={[styles.miniLabel, { color: colors.inputText }]}>
+                  {lang === 'sw' ? 'Noti fupi' : 'Short note'}
+                </Text>
+                <TextInput
+                  style={[
+                    styles.input,
+                    {
+                      backgroundColor: colors.background,
+                      borderColor: colors.border,
+                      color: colors.inputText,
+                    },
+                  ]}
+                  placeholder={lang === 'sw' ? 'Kitu kingine chochote...' : 'Anything else about today...'}
+                  placeholderTextColor={colors.subText}
+                  value={logFor(logDate).note || ''}
+                  onChangeText={(t) => saveLog(logDate, { note: t })}
+                  multiline
+                />
+
+                <TouchableOpacity
+                  style={[styles.primaryBtn, { backgroundColor: colors.primary, marginTop: 4 }]}
+                  onPress={() => {
+                    startPeriod(logDate);
+                    if (logDate !== today) setTab('calendar');
+                  }}
+                >
+                  <Text style={styles.primaryBtnText}>
+                    {lang === 'sw' ? 'Hedhi ilianza siku hii' : 'Period started on this day'}
+                  </Text>
+                </TouchableOpacity>
+                <Text style={[styles.tiny, { color: colors.subText, marginTop: 8, textAlign: 'center' }]}>
+                  {lang === 'sw'
+                    ? 'Dalili husawazishwa mara moja kwenye kifaa chako.'
+                    : 'Changes save automatically and sync with your space.'}
+                </Text>
+              </View>
+            </View>
+          )}
+
+          {/* ===================== INSIGHTS ===================== */}
+          {tab === 'insights' && (
+            <View>
+              {/* Range prediction */}
+              <View style={[card, { marginTop: 12 }]}>
+                <View style={styles.titleRow}>
+                  <Sparkles color={colors.primary} size={16} />
+                  <Text style={[styles.cardTitle, { color: colors.inputText, marginBottom: 0 }]}>
+                    {lang === 'sw' ? 'Utabiri wa wigo' : 'Range prediction'}
+                  </Text>
+                </View>
+                {pred ? (
+                  <>
+                    <Text style={[styles.bigText, { color: colors.primary }]}>
+                      {Mw.periodWindowText(pred, lang)}
+                    </Text>
+                    <Text style={[styles.body, { color: colors.subText }]}>
+                      {lang === 'sw'
+                        ? `Uwezekano wa siku za uzazi: ${Mw.fmtShort(pred.fertileLow, 'sw')} – ${Mw.fmtShort(pred.fertileHigh, 'sw')} (makadirio).`
+                        : `Estimated fertile window: ${Mw.fmtShort(pred.fertileLow, 'en')} – ${Mw.fmtShort(pred.fertileHigh, 'en')}.`}
+                    </Text>
+                    <Text style={[styles.tiny, { color: colors.subText }]}>
+                      {lang === 'sw'
+                        ? 'Hii ni makadirio, si tarehe kamili. Ovulation huwa karibu siku 14 kabla ya hedhi inayofuata.'
+                        : 'This is an estimate, not an exact day. Ovulation is about 14 days before the next period.'}
+                    </Text>
+                  </>
+                ) : (
+                  <Text style={[styles.body, { color: colors.subText }]}>
+                    {lang === 'sw'
+                      ? 'Rekodi siku ya kwanza ya hedhi ili kupata utabiri.'
+                      : 'Log a period start day to get a prediction.'}
+                  </Text>
+                )}
+              </View>
+
+              {/* Phase card */}
+              {pred && (
+                <View style={[card, { marginTop: 12 }]}>
+                  <Text style={[styles.cardTitle, { color: colors.inputText }]}>
+                    {lang === 'sw' ? 'Kadi ya awamu' : 'Phase card'}
+                  </Text>
+                  <Text style={[styles.bigText, { color: colors.primary }]}>{pred.phase.name}</Text>
+                  <Text style={[styles.body, { color: colors.subText }]}>{pred.phase.tip}</Text>
+                </View>
+              )}
+
+              {/* Life stage */}
+              <View style={[card, { marginTop: 12 }]}>
+                <Text style={[styles.cardTitle, { color: colors.inputText }]}>
+                  {lang === 'sw' ? 'Hatua ya maisha' : 'Life stage mode'}
+                </Text>
+                <View style={styles.chipWrap}>
+                  {Mw.LIFE_STAGES.map((s) => {
+                    const active = profile.lifeStage === s.key;
+                    return (
+                      <TouchableOpacity
+                        key={s.key}
+                        style={chip(active)}
+                        onPress={() => saveProfile({ lifeStage: s.key })}
+                      >
+                        <Text style={chipText(active)}>{lang === 'sw' ? s.sw : s.en}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+                <Text style={[styles.tiny, { color: colors.subText }]}>
+                  {(() => {
+                    const s = Mw.LIFE_STAGES.find((x) => x.key === profile.lifeStage);
+                    return s ? (lang === 'sw' ? s.noteSw : s.note) : '';
+                  })()}
+                </Text>
+                <View style={styles.btnRow}>
+                  <Text style={[styles.miniLabel, { color: colors.inputText, marginTop: 4 }]}>
+                    {lang === 'sw' ? `Mzunguko wa kawaida: siku ${profile.cycleLength}` : `Usual cycle: ${profile.cycleLength} days`}
+                  </Text>
+                </View>
+                <View style={styles.btnRow}>
+                  <TouchableOpacity
+                    style={[styles.outlineBtn, { borderColor: colors.border, paddingHorizontal: 12 }]}
+                    onPress={() => saveProfile({ cycleLength: Math.max(21, profile.cycleLength - 1) })}
+                  >
+                    <Text style={{ color: colors.inputText, fontWeight: '800' }}>-</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.outlineBtn, { borderColor: colors.border, paddingHorizontal: 12 }]}
+                    onPress={() => saveProfile({ cycleLength: Math.min(45, profile.cycleLength + 1) })}
+                  >
+                    <Text style={{ color: colors.inputText, fontWeight: '800' }}>+</Text>
+                  </TouchableOpacity>
+                  <Text style={[styles.miniLabel, { color: colors.inputText, marginLeft: 6 }]}>
+                    {lang === 'sw' ? `Hedhi: siku ${profile.periodLength}` : `Period length: ${profile.periodLength} days`}
+                  </Text>
+                  <TouchableOpacity
+                    style={[styles.outlineBtn, { borderColor: colors.border, paddingHorizontal: 12, marginLeft: 8 }]}
+                    onPress={() => saveProfile({ periodLength: Math.max(2, profile.periodLength - 1) })}
+                  >
+                    <Text style={{ color: colors.inputText, fontWeight: '800' }}>-</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.outlineBtn, { borderColor: colors.border, paddingHorizontal: 12 }]}
+                    onPress={() => saveProfile({ periodLength: Math.min(10, profile.periodLength + 1) })}
+                  >
+                    <Text style={{ color: colors.inputText, fontWeight: '800' }}>+</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+
+              {/* Trying / avoiding */}
+              <View style={[card, { marginTop: 12 }]}>
+                <Text style={[styles.cardTitle, { color: colors.inputText }]}>
+                  {lang === 'sw' ? 'Kutaka au kuepuka mimba' : 'Trying / avoiding pregnancy'}
+                </Text>
+                <View style={styles.chipWrap}>
+                  {([
+                    { key: 'none', en: 'Not tracking', sw: 'Sifuatilii' },
+                    { key: 'trying', en: 'Trying to conceive', sw: 'Kutaka mtoto' },
+                    { key: 'avoiding', en: 'Avoiding pregnancy', sw: 'Kuepuka mimba' },
+                  ] as { key: Mw.MweziProfile['mode']; en: string; sw: string }[]).map((m) => {
+                    const active = profile.mode === m.key;
+                    return (
+                      <TouchableOpacity
+                        key={m.key}
+                        style={chip(active)}
+                        onPress={() => saveProfile({ mode: m.key })}
+                      >
+                        <Text style={chipText(active)}>{lang === 'sw' ? m.sw : m.en}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+                {profile.mode !== 'none' && (
+                  <Text style={[styles.warnText, { color: '#B7791F' }]}>
+                    {lang === 'sw'
+                      ? 'Onyo la kweli: app hii si kinga kamili ya mimba na haithibitishi uzazi. Tumia kondomu au zungumza na kliniki.'
+                      : 'Honest warning: this app is not perfect birth control and does not confirm fertility. Use condoms or talk to a clinic.'}
+                  </Text>
+                )}
+              </View>
+
+              {/* Symptom patterns */}
+              <View style={[card, { marginTop: 12 }]}>
+                <Text style={[styles.cardTitle, { color: colors.inputText }]}>
+                  {lang === 'sw' ? 'Mifumo ya dalili' : 'Symptom patterns'}
+                </Text>
+                {patterns.length === 0 ? (
+                  <Text style={[styles.tiny, { color: colors.subText }]}>
+                    {lang === 'sw'
+                      ? 'Rekodi dalili kwa siku chache na mizunguko 2+ ili kuona mifumo.'
+                      : 'Log symptoms on a few days over 2+ cycles to see patterns.'}
+                  </Text>
+                ) : (
+                  patterns.map((p) => (
+                    <Text key={p} style={[styles.bullet, { color: colors.subText }]}>• {p}</Text>
+                  ))
+                )}
+              </View>
+
+              {/* Red flags */}
+              <View
+                style={[
+                  card,
+                  { marginTop: 12, borderColor: redFlags.length ? '#E53E3E' : colors.border },
+                ]}
+              >
+                <View style={styles.titleRow}>
+                  <AlertTriangle color={redFlags.length ? '#E53E3E' : colors.subText} size={16} />
+                  <Text style={[styles.cardTitle, { color: colors.inputText, marginBottom: 0 }]}>
+                    {lang === 'sw' ? 'Tahadhari za afya' : 'Health red flags'}
+                  </Text>
+                </View>
+                {redFlags.length === 0 ? (
+                  <Text style={[styles.tiny, { color: colors.subText }]}>
+                    {lang === 'sw'
+                      ? 'Hakuna tahadhari kwa sasa. App haitoi utambuzi.'
+                      : 'No flags right now. This app never diagnoses.'}
+                  </Text>
+                ) : (
+                  redFlags.map((f) => (
+                    <Text key={f} style={[styles.warnText, { color: '#E53E3E' }]}>⚠ {f}</Text>
+                  ))
+                )}
+                <Text style={[styles.tiny, { color: colors.subText }]}>
+                  {Mw.emergencySharingNote(lang)}
+                </Text>
+              </View>
+
+              {/* Doctor report */}
+              <View style={[card, { marginTop: 12 }]}>
+                <Text style={[styles.cardTitle, { color: colors.inputText }]}>
+                  {lang === 'sw' ? 'Ripoti ya daktari' : 'Doctor report'}
+                </Text>
+                <Text style={[styles.body, { color: colors.subText }]}>
+                  {lang === 'sw'
+                    ? 'Muhtasari wa mizunguko, damu na dalili. Mpe daktari ili kupata msaada haraka.'
+                    : 'A summary of cycles, flow and symptoms to show a doctor. It helps you get help faster.'}
+                </Text>
+                <View style={styles.btnRow}>
+                  <TouchableOpacity
+                    style={[styles.primaryBtn, { backgroundColor: colors.primary, flex: 1 }]}
+                    onPress={() => setShowReport((s) => !s)}
+                  >
+                    <Text style={styles.primaryBtnText}>
+                      {showReport
+                        ? lang === 'sw' ? 'Ficha ripoti' : 'Hide report'
+                        : lang === 'sw' ? 'Ona ripoti' : 'View report'}
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.outlineBtn, { borderColor: colors.border, flex: 1 }]}
+                    onPress={shareReport}
+                  >
+                    <Text style={{ color: colors.inputText, fontWeight: '800', fontSize: 12 }}>
+                      {lang === 'sw' ? 'Tuma / Share' : 'Share report'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+                {showReport && (
+                  <View style={[styles.reportBox, { backgroundColor: colors.background, borderColor: colors.border }]}>
+                    <Text selectable style={{ color: colors.inputText, fontSize: 11, lineHeight: 17 }}>
+                      {reportText}
+                    </Text>
+                  </View>
+                )}
+              </View>
+            </View>
+          )}
+
+          {/* ===================== JOURNAL ===================== */}
+          {tab === 'journal' && (
+            <View>
+              {/* New private note */}
+              <View style={[card, { marginTop: 12 }]}>
+                <View style={styles.titleRow}>
+                  <Lock color={colors.primary} size={16} />
+                  <Text style={[styles.cardTitle, { color: colors.inputText, marginBottom: 0 }]}>
+                    {lang === 'sw' ? 'Shajara ya faragha' : 'Private journal'}
+                  </Text>
+                </View>
+                <Text style={[styles.tiny, { color: colors.subText, marginTop: 4 }]}>
+                  {lang === 'sw'
+                    ? 'Hii ni yako tu. Hakuna anayeiona hadi ubonyeze "Share with partner".'
+                    : 'Only you can see this. Nothing is shared unless you tap "Share with partner".'}
+                </Text>
+
+                <View style={styles.chipWrap}>
+                  {Mw.MOODS.map((m) => {
+                    const active = noteMood === m.key;
+                    return (
+                      <TouchableOpacity
+                        key={m.key}
+                        style={chip(active)}
+                        onPress={() => setNoteMood(active ? '' : m.key)}
+                      >
+                        <Text style={chipText(active)}>
+                          {m.emoji} {lang === 'sw' ? m.sw : m.en}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+                <TextInput
+                  style={[
+                    styles.input,
+                    styles.multiInput,
+                    { backgroundColor: colors.background, borderColor: colors.border, color: colors.inputText },
+                  ]}
+                  placeholder={lang === 'sw' ? 'Andika hisia zako...' : 'Write your thoughts...'}
+                  placeholderTextColor={colors.subText}
+                  value={noteText}
+                  onChangeText={setNoteText}
+                  multiline
+                />
+                <TouchableOpacity
+                  style={[styles.primaryBtn, { backgroundColor: colors.primary }]}
+                  onPress={saveJournalNote}
+                >
+                  <Text style={styles.primaryBtnText}>
+                    {lang === 'sw' ? 'Hifadhi kwa faragha' : 'Save privately'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              {/* Help me say this */}
+              <View style={[card, { marginTop: 12 }]}>
+                <View style={styles.titleRow}>
+                  <Heart color={colors.primary} size={16} />
+                  <Text style={[styles.cardTitle, { color: colors.inputText, marginBottom: 0 }]}>
+                    {lang === 'sw' ? 'Nisaidie kusema' : 'Help me say this'}
+                  </Text>
+                </View>
+                <Text style={[styles.tiny, { color: colors.subText, marginTop: 4 }]}>
+                  {lang === 'sw'
+                    ? 'Unapokosa maneno, hii hubadilisha hisia zako kuwa ujumbe wa utulivu.'
+                    : 'When you cannot find the words, this turns your feelings into a calm message.'}
+                </Text>
+                <View style={styles.chipWrap}>
+                  {Mw.FEELINGS.map((f) => {
+                    const active = feeling === f.key;
+                    return (
+                      <TouchableOpacity
+                        key={f.key}
+                        style={chip(active)}
+                        onPress={() => setFeeling(f.key)}
+                      >
+                        <Text style={chipText(active)}>{lang === 'sw' ? f.sw : f.en}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+                <TextInput
+                  style={[
+                    styles.input,
+                    { backgroundColor: colors.background, borderColor: colors.border, color: colors.inputText },
+                  ]}
+                  placeholder={lang === 'sw' ? 'Unahitaji nini? (mf. mapumziko, msaada)' : 'What do you need? (e.g. quiet time, help)'}
+                  placeholderTextColor={colors.subText}
+                  value={needText}
+                  onChangeText={setNeedText}
+                />
+                <TextInput
+                  style={[
+                    styles.input,
+                    { backgroundColor: colors.background, borderColor: colors.border, color: colors.inputText },
+                  ]}
+                  placeholder={lang === 'sw' ? 'Ongeza maelezo (hiari)' : 'Add details (optional)'}
+                  placeholderTextColor={colors.subText}
+                  value={extraText}
+                  onChangeText={setExtraText}
+                />
+                <View style={[styles.reportBox, { backgroundColor: colors.background, borderColor: colors.border }]}>
+                  <Text style={{ color: colors.inputText, fontSize: 12, lineHeight: 18 }}>{composed}</Text>
+                </View>
+                <View style={styles.btnRow}>
+                  <TouchableOpacity
+                    style={[styles.primaryBtn, { backgroundColor: colors.primary, flex: 1 }]}
+                    onPress={() => sendHelpMessage(composed)}
+                  >
+                    <Send color="#FFF" size={16} />
+                    <Text style={[styles.primaryBtnText, { marginLeft: 6 }]}>
+                      {lang === 'sw' ? 'Tuma kwenye Talk' : 'Send to Talk'}
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.outlineBtn, { borderColor: colors.border, flex: 1 }]}
+                    onPress={() => {
+                      setNoteText(composed);
+                      Alert.alert(
+                        lang === 'sw' ? 'Kwenye shajara' : 'In your journal box',
+                        lang === 'sw'
+                          ? 'Ujumbe umewekwa hapo juu. Bonyeza "Hifadhi kwa faragha".'
+                          : 'The message is in the journal box above. Tap "Save privately".'
+                      );
+                    }}
+                  >
+                    <Text style={{ color: colors.inputText, fontWeight: '800', fontSize: 12 }}>
+                      {lang === 'sw' ? 'Weka kwenye shajara' : 'Use in journal'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+
+              {/* Own notes */}
+              <View style={[card, { marginTop: 12 }]}>
+                <Text style={[styles.cardTitle, { color: colors.inputText }]}>
+                  {lang === 'sw' ? 'Noti zangu' : 'My notes'}
+                </Text>
+                {journal.length === 0 ? (
+                  <Text style={[styles.tiny, { color: colors.subText }]}>
+                    {lang === 'sw' ? 'Hakuna noti bado.' : 'No notes yet.'}
+                  </Text>
+                ) : (
+                  journal.map((n) => (
+                    <View key={n.id} style={[styles.noteBox, { borderColor: colors.border }]}>
+                      <Text style={[styles.body, { color: colors.inputText }]}>{n.text}</Text>
+                      <Text style={[styles.tiny, { color: colors.subText, marginTop: 4 }]}>
+                        {n.mood ? `${Mw.moodLabel(n.mood, lang)} · ` : ''}
+                        {n.createdAt ? Mw.fmtShort(n.createdAt.slice(0, 10), lang) : ''}
+                        {n.shared ? ` · ${lang === 'sw' ? 'imeshirikiwa' : 'shared with partner'}` : ` · ${lang === 'sw' ? 'faragha' : 'private'}`}
+                      </Text>
+                      <View style={styles.btnRow}>
+                        <TouchableOpacity
+                          style={[styles.outlineBtn, { borderColor: colors.border, flex: 1, paddingVertical: 8 }]}
+                          onPress={() => shareJournalNote(n)}
+                        >
+                          <Share2 color={colors.primary} size={13} />
+                          <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 11, marginLeft: 5 }}>
+                            {n.shared
+                              ? lang === 'sw' ? 'Acha kushiriki' : 'Stop sharing'
+                              : lang === 'sw' ? 'Share na mpenzi' : 'Share with partner'}
+                          </Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[styles.outlineBtn, { borderColor: '#E53E3E', paddingVertical: 8, paddingHorizontal: 12 }]}
+                          onPress={() => deleteJournalNote(n)}
+                        >
+                          <Text style={{ color: '#E53E3E', fontWeight: '800', fontSize: 11 }}>
+                            {lang === 'sw' ? 'Futa' : 'Delete'}
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  ))
+                )}
+              </View>
+            </View>
+          )}
+
+          {/* ===================== LEARN ===================== */}
+          {tab === 'learn' && (
+            <View>
+              {/* Share settings */}
+              <View style={[card, { marginTop: 12 }]}>
+                <View style={styles.titleRow}>
+                  <Eye color={colors.primary} size={16} />
+                  <Text style={[styles.cardTitle, { color: colors.inputText, marginBottom: 0 }]}>
+                    {lang === 'sw' ? 'Share settings' : 'Share settings'}
+                  </Text>
+                </View>
+                <Text style={[styles.tiny, { color: colors.subText, marginTop: 4 }]}>
+                  {lang === 'sw'
+                    ? 'Unachagua kitu kimoja kimoja anachoona mpenzi wako. Kwa kawaida haoni data yako, tips za jumla tu. Unaweza kuzima wakati wowote.'
+                    : 'You choose item by item what your partner sees. By default he sees only general tips, not your data. You can turn any of it off at any time.'}
+                </Text>
+                {SHARE_ITEMS.map((it) => {
+                  const on = profile.share[it.key];
+                  return (
+                    <TouchableOpacity
+                      key={it.key}
+                      style={[styles.shareRow, { borderColor: colors.border }]}
+                      onPress={() => toggleShare(it.key)}
+                    >
+                      <Text style={[styles.body, { color: colors.inputText, flex: 1 }]}>
+                        {lang === 'sw' ? it.sw : it.en}
+                      </Text>
+                      <View
+                        style={[
+                          styles.togglePill,
+                          { backgroundColor: on ? '#27AE60' : colors.background, borderColor: colors.border },
+                        ]}
+                      >
+                        <Text style={{ color: on ? '#FFF' : colors.subText, fontSize: 10, fontWeight: '800' }}>
+                          {on ? (lang === 'sw' ? 'NDIYO' : 'ON') : lang === 'sw' ? 'HAPANA' : 'OFF'}
+                        </Text>
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              {/* Education cards */}
+              <Text style={[styles.sectionTitle, { color: colors.headerText, marginTop: 16 }]}>
+                {lang === 'sw' ? 'Masomo mafupi' : 'Short lessons'}
+              </Text>
+              {Mw.EDUCATION_CARDS.map((c) => (
+                <View key={c.title} style={[card, { marginTop: 10 }]}>
+                  <View style={styles.titleRow}>
+                    <BookOpen color={colors.primary} size={15} />
+                    <Text style={[styles.cardTitle, { color: colors.inputText, marginBottom: 0, flex: 1 }]}>
+                      {lang === 'sw' ? c.titleSw : c.title}
+                    </Text>
+                  </View>
+                  <Text style={[styles.body, { color: colors.subText, marginTop: 6 }]}>
+                    {lang === 'sw' ? c.bodySw : c.body}
+                  </Text>
+                </View>
+              ))}
+
+              {/* Health articles */}
+              <Text style={[styles.sectionTitle, { color: colors.headerText, marginTop: 16 }]}>
+                {lang === 'sw' ? 'Makala za afya' : 'Health articles'}
+              </Text>
+              {Mw.ARTICLES.map((a) => (
+                <View key={a.title} style={[card, { marginTop: 10 }]}>
+                  <Text style={[styles.cardTitle, { color: colors.inputText }]}>
+                    {lang === 'sw' ? a.titleSw : a.title}
+                  </Text>
+                  <Text style={[styles.body, { color: colors.subText }]}>
+                    {lang === 'sw' ? a.bodySw : a.body}
+                  </Text>
+                </View>
+              ))}
+
+              {/* Supply tracker */}
+              <View style={[card, { marginTop: 12 }]}>
+                <Text style={[styles.cardTitle, { color: colors.inputText }]}>
+                  {lang === 'sw' ? 'Pads na gharama' : 'Supply and cost tracker'}
+                </Text>
+                <View style={styles.historyRow}>
+                  <Text style={[styles.body, { color: colors.inputText }]}>
+                    {lang === 'sw' ? `Pads zilizobaki: ${profile.padsLeft}` : `Pads left: ${profile.padsLeft}`}
+                  </Text>
+                  <View style={styles.stepperRow}>
+                    <TouchableOpacity
+                      style={[styles.outlineBtn, { borderColor: colors.border, paddingVertical: 6, paddingHorizontal: 12 }]}
+                      onPress={() => saveProfile({ padsLeft: Math.max(0, profile.padsLeft - 1) })}
+                    >
+                      <Text style={{ color: colors.inputText, fontWeight: '800' }}>-</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.outlineBtn, { borderColor: colors.border, paddingVertical: 6, paddingHorizontal: 12 }]}
+                      onPress={() => saveProfile({ padsLeft: profile.padsLeft + 1 })}
+                    >
+                      <Text style={{ color: colors.inputText, fontWeight: '800' }}>+</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.outlineBtn, { borderColor: colors.border, paddingVertical: 6, paddingHorizontal: 10 }]}
+                      onPress={() => saveProfile({ padsLeft: profile.padsLeft + 10 })}
+                    >
+                      <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 11 }}>
+                        {lang === 'sw' ? '+1 pakiti' : '+1 pack'}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+                {profile.padsLeft < 3 && (
+                  <Text style={[styles.warnText, { color: '#B7791F' }]}>
+                    {lang === 'sw'
+                      ? 'Pads zinakaribia kuisha. Kumbuka kununua kabla ya hedhi.'
+                      : 'Pads are low. Remember to restock before your period.'}
+                  </Text>
+                )}
+                <Text style={[styles.miniLabel, { color: colors.inputText }]}>
+                  {lang === 'sw' ? 'Gharama ya pakiti moja (KSh)' : 'Cost per pack (KSh)'}
+                </Text>
+                <View style={styles.btnRow}>
+                  <TextInput
+                    style={[
+                      styles.input,
+                      {
+                        backgroundColor: colors.background,
+                        borderColor: colors.border,
+                        color: colors.inputText,
+                        flex: 1,
+                        marginBottom: 0,
+                      },
+                    ]}
+                    placeholder="e.g. 150"
+                    placeholderTextColor={colors.subText}
+                    keyboardType="numeric"
+                    value={packCostText}
+                    onChangeText={setPackCostText}
+                  />
+                  <TouchableOpacity
+                    style={[styles.primaryBtn, { backgroundColor: colors.primary, paddingHorizontal: 14 }]}
+                    onPress={() => saveProfile({ packCost: Number(packCostText) || 0 })}
+                  >
+                    <Text style={styles.primaryBtnText}>{lang === 'sw' ? 'Hifadhi' : 'Save'}</Text>
+                  </TouchableOpacity>
+                </View>
+                {profile.packCost > 0 && (
+                  <Text style={[styles.tiny, { color: colors.subText }]}>
+                    {lang === 'sw'
+                      ? `Takribani KSh ${profile.packCost} kwa pakiti. Weka akiba kidogo kila wiki.`
+                      : `About KSh ${profile.packCost} per pack. Try to save a little each week.`}
+                  </Text>
+                )}
+              </View>
+
+              {/* Clinic directory */}
+              <View style={[card, { marginTop: 12 }]}>
+                <Text style={[styles.cardTitle, { color: colors.inputText }]}>
+                  {lang === 'sw' ? 'Kliniki na gynecologist' : 'Clinic and gynaecologist directory'}
+                </Text>
+                <Text style={[styles.tiny, { color: colors.subText, marginBottom: 4 }]}>
+                  {lang === 'sw'
+                    ? 'Nambari za sampuli za Kenya. Piga simu kwanza kuthibitisha huduma.'
+                    : 'Sample Kenya contacts. Call first to confirm services and cost.'}
+                </Text>
+                {Mw.CLINICS.map((c) => (
+                  <View key={c.name} style={[styles.clinicRow, { borderColor: colors.border }]}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.body, { color: colors.inputText, fontWeight: '700' }]}>{c.name}</Text>
+                      <Text style={[styles.tiny, { color: colors.subText }]}>{c.county} · {c.phone}</Text>
+                    </View>
+                    <TouchableOpacity
+                      style={[styles.outlineBtn, { borderColor: colors.border, paddingVertical: 6, paddingHorizontal: 10 }]}
+                      onPress={() => Linking.openURL(`tel:${c.phone}`).catch(() => {})}
+                    >
+                      <PhoneCall color={colors.primary} size={14} />
+                    </TouchableOpacity>
+                  </View>
+                ))}
+              </View>
+            </View>
+          )}
+
+          {/* ===================== SOS ===================== */}
+          {tab === 'sos' && (
+            <View>
+              <View style={[card, { marginTop: 12, borderColor: '#E53E3E' }]}>
+                <View style={styles.titleRow}>
+                  <ShieldAlert color="#E53E3E" size={18} />
+                  <Text style={[styles.cardTitle, { color: '#E53E3E', marginBottom: 0 }]}>
+                    {lang === 'sw' ? 'SOS ya Mwezi Care' : 'Mwezi Care SOS'}
+                  </Text>
+                </View>
+                <Text style={[styles.body, { color: colors.subText }]}>
+                  {lang === 'sw'
+                    ? 'Kama una maumivu makali au damu nyingi, pata msaada haraka. App haitoi utambuzi.'
+                    : 'If you have severe pain or heavy bleeding, get help fast. This app does not diagnose.'}
+                </Text>
+                {Mw.RED_FLAG_GUIDE.map((g) => (
+                  <View key={g.title} style={{ marginTop: 8 }}>
+                    <Text style={[styles.miniLabel, { color: colors.inputText }]}>
+                      {lang === 'sw' ? g.titleSw : g.title}
+                    </Text>
+                    <Text style={[styles.body, { color: colors.subText }]}>
+                      {lang === 'sw' ? g.bodySw : g.body}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+
+              <View style={[card, { marginTop: 12 }]}>
+                <Text style={[styles.cardTitle, { color: colors.inputText }]}>
+                  {lang === 'sw' ? 'Nambari za dharura' : 'Emergency numbers'}
+                </Text>
+                {Mw.EMERGENCY_NUMBERS.map((n) => (
+                  <View key={n.number} style={[styles.clinicRow, { borderColor: colors.border }]}>
+                    <Text style={[styles.body, { color: colors.inputText, flex: 1 }]}>
+                      {n.name} · {n.number}
+                    </Text>
+                    <TouchableOpacity
+                      style={[styles.outlineBtn, { borderColor: '#E53E3E', paddingVertical: 6, paddingHorizontal: 12 }]}
+                      onPress={() => Linking.openURL(`tel:${n.number}`).catch(() => {})}
+                    >
+                      <Text style={{ color: '#E53E3E', fontWeight: '800', fontSize: 12 }}>
+                        {lang === 'sw' ? 'Piga' : 'Call'}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                ))}
+                {onOpenSos && (
+                  <TouchableOpacity
+                    style={[styles.primaryBtn, { backgroundColor: '#E53E3E', marginTop: 8 }]}
+                    onPress={onOpenSos}
+                  >
+                    <Text style={styles.primaryBtnText}>
+                      {lang === 'sw' ? 'Fungua SOS ya Mpenzi (GPS + WhatsApp)' : 'Open Mpenzi SOS (GPS + WhatsApp)'}
+                    </Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            </View>
+          )}
+        </>
+      )}
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  content: { padding: 16, paddingBottom: 40 },
-  headerCard: { padding: 18, borderRadius: 20, borderWidth: 1 },
+  content: { padding: 16, paddingBottom: 48 },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  loadingBox: { padding: 30, alignItems: 'center' },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  title: { fontSize: 20, fontWeight: '800' },
-  subtitle: { fontSize: 12, marginTop: 3, marginBottom: 12 },
-  progressContainer: { marginTop: 4 },
-  progressRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
-  phaseTag: { fontSize: 13, fontWeight: '800' },
-  phaseName: { fontSize: 12, fontWeight: '600' },
-  progressBarBackground: { height: 8, borderRadius: 4, overflow: 'hidden', borderWidth: 1 },
-  progressBarFill: { height: '100%', borderRadius: 4 },
-  nextPeriodText: { fontSize: 11, marginTop: 8 },
-  emptyBox: { padding: 14, borderRadius: 14, borderWidth: 1 },
-  emptyText: { fontSize: 12, textAlign: 'center' },
-
-  card: { padding: 16, borderRadius: 18, borderWidth: 1, marginTop: 12, gap: 12 },
-  cardTitle: { fontSize: 15, fontWeight: '800' },
-  controlRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  controlLabel: { fontSize: 12, fontWeight: '700' },
-  stepperRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  stepBtn: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, borderWidth: 1 },
-  stepText: { fontSize: 12, fontWeight: '800' },
-  controlValue: { fontSize: 12, fontWeight: '700', minWidth: 82, textAlign: 'center' },
-  todayBtn: { paddingVertical: 10, borderRadius: 12, alignItems: 'center' },
-  todayBtnText: { color: '#FFF', fontWeight: '800', fontSize: 13 },
-
-  tipCard: { padding: 16, borderRadius: 18, marginTop: 12, borderWidth: 1, gap: 6 },
-  tipHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  tipTitle: { fontSize: 14, fontWeight: '700' },
-  tipText: { fontSize: 12, fontStyle: 'italic', lineHeight: 18 },
-
-  section: { marginTop: 18 },
-  sectionTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 10 },
-  sectionTitle: { fontSize: 14, fontWeight: '700' },
-  symptomGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  symptomChip: {
+  screenTitle: { fontSize: 20, fontWeight: '800' },
+  screenSub: { fontSize: 11, marginTop: 3 },
+  langBtn: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12, borderWidth: 1 },
+  segment: {
+    flexDirection: 'row',
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 4,
+    marginTop: 12,
+    gap: 4,
+  },
+  segmentBtn: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 12,
+    justifyContent: 'center',
     paddingVertical: 8,
-    borderRadius: 18,
+    borderRadius: 10,
+    gap: 5,
+  },
+  segmentText: { fontSize: 12, fontWeight: '800' },
+  tabChip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 14, borderWidth: 1 },
+  card: { padding: 14, borderRadius: 18, borderWidth: 1 },
+  cardTitle: { fontSize: 14, fontWeight: '800', marginBottom: 8 },
+  bigText: { fontSize: 15, fontWeight: '800', marginBottom: 4 },
+  body: { fontSize: 12, lineHeight: 18 },
+  bullet: { fontSize: 12, lineHeight: 18, marginTop: 3 },
+  tiny: { fontSize: 10, lineHeight: 15, marginTop: 3 },
+  miniLabel: { fontSize: 11, fontWeight: '800', marginTop: 10, marginBottom: 6 },
+  warnText: { fontSize: 11, fontWeight: '700', lineHeight: 16, marginTop: 6 },
+  chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
+  chip: { paddingHorizontal: 10, paddingVertical: 7, borderRadius: 16, borderWidth: 1 },
+  input: {
+    width: '100%',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderWidth: 1,
+    fontSize: 13,
+    marginBottom: 10,
+  },
+  multiInput: { minHeight: 70, textAlignVertical: 'top' },
+  btnRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 },
+  stepperRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  primaryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 11,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    marginTop: 8,
+  },
+  primaryBtnText: { color: '#FFF', fontWeight: '800', fontSize: 12, textAlign: 'center' },
+  outlineBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 11,
+    paddingHorizontal: 10,
+    borderRadius: 12,
     borderWidth: 1,
   },
-  syncBtn: { padding: 16, borderRadius: 14, alignItems: 'center', marginTop: 24 },
-  syncBtnText: { color: '#FFFFFF', fontWeight: '800', fontSize: 14 },
+  linkBtn: { padding: 12, borderRadius: 12, borderWidth: 1, alignItems: 'center', marginTop: 14 },
+  sectionTitle: { fontSize: 14, fontWeight: '800' },
+  noteBox: { padding: 10, borderRadius: 12, borderWidth: 1, marginTop: 8 },
+  shareRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 9,
+    borderBottomWidth: 1,
+  },
+  togglePill: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12, borderWidth: 1, marginLeft: 8 },
+  clinicRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+  },
+  historyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 6,
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  reportBox: { padding: 10, borderRadius: 12, borderWidth: 1, marginTop: 8 },
+
+  // Calendar
+  calHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  navBtn: { padding: 7, borderRadius: 12, borderWidth: 1 },
+  calMonth: { fontSize: 15, fontWeight: '800' },
+  monthGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginTop: 10, justifyContent: 'center' },
+  monthChip: {
+    width: 40,
+    alignItems: 'center',
+    paddingVertical: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  yearRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 16, marginTop: 10 },
+  yearText: { fontSize: 15, fontWeight: '900', minWidth: 54, textAlign: 'center' },
+  weekRow: { flexDirection: 'row', marginTop: 12, marginBottom: 4 },
+  weekDay: { width: '14.28%', textAlign: 'center', fontSize: 10, fontWeight: '800' },
+  daysGrid: { flexDirection: 'row', flexWrap: 'wrap' },
+  dayCell: { width: '14.28%', height: 34, alignItems: 'center', justifyContent: 'center' },
+  dayCircle: { borderRadius: 17 },
+  legendRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 10 },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  legendDot: { width: 10, height: 10, borderRadius: 5 },
 });
