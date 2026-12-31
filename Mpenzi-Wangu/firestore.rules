@@ -25,7 +25,10 @@ service cloud.firestore {
     match /couples/{coupleId} {
       // Members can read their space. A logged-in user can read a waiting
       // space (one free seat) to join it with the code.
+      // A missing code resolves to "no document" instead of an error, so
+      // sign up can check that a new code is free.
       allow get: if isAuth() && (
+        resource == null ||
         (request.auth.uid in resource.data.members) ||
         (resource.data.members.size() < 2 && resource.data.status == 'waiting')
       );

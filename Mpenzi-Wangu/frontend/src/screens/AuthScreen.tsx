@@ -55,6 +55,8 @@ const authErrorMessage = (error: any): string => {
       return 'Password must be at least 6 characters.';
     case 'auth/too-many-requests':
       return 'Too many tries. Wait a bit, then try again.';
+    case 'permission-denied':
+      return 'You do not have access to that space. Create a new space or join with a new code.';
     default:
       return error?.message || 'Something went wrong. Please try again.';
   }
@@ -123,17 +125,57 @@ export default function AuthScreen({
   };
 
   const handleCreate = async () => {
-    const userCredential = await createUserWithEmailAndPassword(auth, email.trim(), password);
-    const uid = userCredential.user.uid;
+    let uid = '';
+    try {
+      const userCredential = await createUserWithEmailAndPassword(auth, email.trim(), password);
+      uid = userCredential.user.uid;
+    } catch (error: any) {
+      if (error?.code !== 'auth/email-already-in-use') throw error;
 
-    // Find a free couple code.
+      // The email already has an account. Log in with the same password.
+      try {
+        const existing = await signInWithEmailAndPassword(auth, email.trim(), password);
+        uid = existing.user.uid;
+      } catch {
+        throw new Error('EMAIL_EXISTS');
+      }
+
+      // If this account still has a space, open it instead of making a new one.
+      const userSnap = await getDoc(doc(db, 'users', uid));
+      const oldCoupleId: string = userSnap.exists() ? userSnap.data().coupleId || '' : '';
+      if (oldCoupleId) {
+        let stillMember = false;
+        try {
+          const cSnap = await getDoc(doc(db, 'couples', oldCoupleId));
+          const members: string[] = cSnap.exists() ? cSnap.data().members || [] : [];
+          stillMember = members.includes(uid);
+        } catch {
+          stillMember = false;
+        }
+        if (stillMember) {
+          onLoginSuccess(uid, oldCoupleId);
+          return;
+        }
+      }
+    }
+
+    // Find a free couple code. Old rules deny reads of missing spaces, so a
+    // denied read can mean the code is free.
     let coupleCode = '';
     for (let attempt = 0; attempt < 6; attempt++) {
       const candidate = generateCode();
-      const existing = await getDoc(doc(db, 'couples', candidate));
-      if (!existing.exists()) {
-        coupleCode = candidate;
-        break;
+      try {
+        const existing = await getDoc(doc(db, 'couples', candidate));
+        if (!existing.exists()) {
+          coupleCode = candidate;
+          break;
+        }
+      } catch (e: any) {
+        if (e?.code === 'permission-denied') {
+          coupleCode = candidate;
+          break;
+        }
+        throw e;
       }
     }
     if (!coupleCode) throw new Error('Could not create a code. Please try again.');
@@ -150,7 +192,7 @@ export default function AuthScreen({
     await setDoc(
       doc(db, 'users', uid),
       {
-        email: userCredential.user.email,
+        email: email.trim(),
         coupleId: coupleCode,
         gender: gender || '',
         createdAt: now,
@@ -197,20 +239,25 @@ export default function AuthScreen({
     }
 
     const coupleRef = doc(db, 'couples', cleanCode);
-    await runTransaction(db, async (transaction) => {
-      const snap = await transaction.get(coupleRef);
-      if (!snap.exists()) throw new Error('INVALID_CODE');
-      const data = snap.data();
-      const members: string[] = data.members || [];
-      if (members.includes(uid)) return;
-      if (members.length >= 2) throw new Error('SPACE_FULL');
-      transaction.update(coupleRef, {
-        members: [...members, uid],
-        status: 'connected',
-        genders: { ...(data.genders || {}), [uid]: gender || '' },
-        connectedAt: new Date().toISOString(),
+    try {
+      await runTransaction(db, async (transaction) => {
+        const snap = await transaction.get(coupleRef);
+        if (!snap.exists()) throw new Error('INVALID_CODE');
+        const data = snap.data();
+        const members: string[] = data.members || [];
+        if (members.includes(uid)) return;
+        if (members.length >= 2) throw new Error('SPACE_FULL');
+        transaction.update(coupleRef, {
+          members: [...members, uid],
+          status: 'connected',
+          genders: { ...(data.genders || {}), [uid]: gender || '' },
+          connectedAt: new Date().toISOString(),
+        });
       });
-    });
+    } catch (e: any) {
+      if (e?.code === 'permission-denied') throw new Error('SPACE_NO_ACCESS');
+      throw e;
+    }
 
     await setDoc(
       doc(db, 'users', uid),
@@ -286,7 +333,11 @@ export default function AuthScreen({
       else if (mode === 'create') await handleCreate();
       else await handleJoin();
     } catch (error: any) {
-      if (error?.message === 'INVALID_CODE') {
+      if (error?.message === 'EMAIL_EXISTS') {
+        Alert.alert('Email Already Used', 'This email already has an account. Check the password, or tap Log In.');
+      } else if (error?.message === 'SPACE_NO_ACCESS') {
+        Alert.alert('Cannot Join This Space', 'The code is wrong, or the space already has two people. Check the code, or create a new space.');
+      } else if (error?.message === 'INVALID_CODE') {
         Alert.alert('Wrong Code', 'No couple space uses this code. Check it and try again.');
       } else if (error?.message === 'SPACE_FULL') {
         Alert.alert('Space Full', 'This couple space already has two partners.');
