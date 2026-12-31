@@ -20,6 +20,7 @@ import {
   Calendar,
   Sparkles,
   Check,
+  Trash2,
 } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
 import {
@@ -28,6 +29,8 @@ import {
   onSnapshot,
   query,
   orderBy,
+  doc,
+  deleteDoc,
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useTheme } from '../context/ThemeContext';
@@ -90,11 +93,21 @@ export default function GalleryScreen({
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
       allowsEditing: true,
-      quality: 0.8,
+      quality: 0.3,
+      base64: true,
     });
 
-    if (!result.canceled && result.assets[0].uri) {
-      setPhotoUrl(result.assets[0].uri);
+    const asset = !result.canceled ? result.assets[0] : null;
+    if (asset?.base64) {
+      // Store a small copy in Firestore so the partner can see the photo too.
+      if (asset.base64.length > 700000) {
+        Alert.alert('Photo Too Large', 'Choose a smaller photo or crop it more.');
+      } else {
+        const mime = asset.mimeType || 'image/jpeg';
+        setPhotoUrl(`data:${mime};base64,${asset.base64}`);
+      }
+    } else if (asset?.uri) {
+      setPhotoUrl(asset.uri);
     }
   };
 
@@ -119,6 +132,46 @@ export default function GalleryScreen({
       setPhotoTitle('');
       setPhotoNote('');
       setShowAddModal(false);
+    } catch (e: any) {
+      Alert.alert('Error', e.message);
+    }
+  };
+
+  const handleDeletePhoto = (item: any) => {
+    if (!userId || item.authorId !== userId) return;
+    const kind = item.imageUrls?.length ? 'collage' : 'photo';
+    Alert.alert('Delete memory?', `Delete this ${kind} "${item.title}"? This cannot be undone.`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await deleteDoc(doc(db, 'couples', coupleId, 'gallery', item.id));
+            setSelectedDetailPhoto((cur: any) => (cur && cur.id === item.id ? null : cur));
+            setSelectedForCollage((cur) => cur.filter((u) => !(item.imageUrls || [item.imageUrl]).includes(u)));
+          } catch (e: any) {
+            Alert.alert('Delete Error', e?.message || 'Could not delete this memory.');
+          }
+        },
+      },
+    ]);
+  };
+
+  const saveCollageToGallery = async () => {
+    if (selectedForCollage.length < 2) return;
+    try {
+      await addDoc(collection(db, 'couples', coupleId, 'gallery'), {
+        imageUrls: selectedForCollage.slice(0, 4),
+        imageUrl: selectedForCollage[0],
+        title: 'Our Collage',
+        note: 'A collage made with love 💕',
+        authorId: userId,
+        createdAt: new Date().toISOString(),
+      });
+      Alert.alert('Collage Saved! 🎨', 'Your collage is now in the Couple Gallery.');
+      setSelectedForCollage([]);
+      setActiveTab('grid');
     } catch (e: any) {
       Alert.alert('Error', e.message);
     }
@@ -150,38 +203,36 @@ export default function GalleryScreen({
           Sweet memories & custom romantic collages
         </Text>
 
-        {/* Action Tabs & Add Button Row */}
-        <View style={styles.actionHeaderRow}>
-          <View style={styles.tabBar}>
-            <TouchableOpacity
-              style={[styles.tabBtn, activeTab === 'grid' && { backgroundColor: colors.primary }]}
-              onPress={() => setActiveTab('grid')}
-            >
-              <Grid color={activeTab === 'grid' ? '#FFF' : colors.inputText} size={15} />
-              <Text style={[styles.tabBtnText, { color: activeTab === 'grid' ? '#FFF' : colors.inputText }]}>
-                Gallery
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.tabBtn, activeTab === 'collage' && { backgroundColor: colors.primary }]}
-              onPress={() => setActiveTab('collage')}
-            >
-              <Sparkles color={activeTab === 'collage' ? '#FFF' : colors.inputText} size={15} />
-              <Text style={[styles.tabBtnText, { color: activeTab === 'collage' ? '#FFF' : colors.inputText }]}>
-                Collage Maker
-              </Text>
-            </TouchableOpacity>
-          </View>
+        {/* Action Tabs */}
+        <View style={styles.tabBar}>
+          <TouchableOpacity
+            style={[styles.tabBtn, activeTab === 'grid' && { backgroundColor: colors.primary }]}
+            onPress={() => setActiveTab('grid')}
+          >
+            <Grid color={activeTab === 'grid' ? '#FFF' : colors.inputText} size={15} />
+            <Text style={[styles.tabBtnText, { color: activeTab === 'grid' ? '#FFF' : colors.inputText }]}>
+              Gallery
+            </Text>
+          </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.addMemoryBtn, { backgroundColor: colors.primary }]}
-            onPress={() => setShowAddModal(true)}
+            style={[styles.tabBtn, activeTab === 'collage' && { backgroundColor: colors.primary }]}
+            onPress={() => setActiveTab('collage')}
           >
-            <PlusCircle color="#FFF" size={16} />
-            <Text style={styles.addMemoryText}>Add Memory</Text>
+            <Sparkles color={activeTab === 'collage' ? '#FFF' : colors.inputText} size={15} />
+            <Text style={[styles.tabBtnText, { color: activeTab === 'collage' ? '#FFF' : colors.inputText }]}>
+              Collage Maker
+            </Text>
           </TouchableOpacity>
         </View>
+
+        <TouchableOpacity
+          style={[styles.addMemoryBtn, { backgroundColor: colors.primary }]}
+          onPress={() => setShowAddModal(true)}
+        >
+          <PlusCircle color="#FFF" size={16} />
+          <Text style={styles.addMemoryText}>Add Memory</Text>
+        </TouchableOpacity>
       </View>
 
       {/* VIEW 1: GALLERY PHOTO GRID */}
@@ -201,10 +252,26 @@ export default function GalleryScreen({
                 style={[styles.gridImageWrapper, { borderColor: colors.border }]}
                 onPress={() => setSelectedDetailPhoto(item)}
               >
-                <Image source={{ uri: item.imageUrl }} style={styles.gridImage} />
+                {item.imageUrls?.length ? (
+                  <View style={styles.gridCollage}>
+                    {item.imageUrls.slice(0, 4).map((u: string, i: number) => (
+                      <Image key={i} source={{ uri: u }} style={styles.gridCollageTile} />
+                    ))}
+                  </View>
+                ) : (
+                  <Image source={{ uri: item.imageUrl }} style={styles.gridImage} />
+                )}
+                {item.authorId === userId && (
+                  <TouchableOpacity
+                    style={styles.deleteBadge}
+                    onPress={() => handleDeletePhoto(item)}
+                  >
+                    <Trash2 color="#FFF" size={13} />
+                  </TouchableOpacity>
+                )}
                 <View style={styles.imageOverlay}>
                   <Text numberOfLines={1} style={styles.imageOverlayTitle}>
-                    {item.title}
+                    {item.imageUrls?.length ? `🎨 ${item.title}` : item.title}
                   </Text>
                 </View>
               </TouchableOpacity>
@@ -229,6 +296,13 @@ export default function GalleryScreen({
                   <Image key={idx} source={{ uri: imgUrl }} style={styles.collageGridTile} />
                 ))}
               </View>
+              <TouchableOpacity
+                style={[styles.saveCollageBtn, { backgroundColor: colors.primary }]}
+                onPress={saveCollageToGallery}
+              >
+                <Heart color="#FFF" size={16} fill="#FFF" />
+                <Text style={styles.saveMemoryText}>Save Collage to Gallery</Text>
+              </TouchableOpacity>
             </View>
           ) : (
             <View style={[styles.collagePlaceholder, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
@@ -330,9 +404,27 @@ export default function GalleryScreen({
               <X color="#FFF" size={24} />
             </TouchableOpacity>
 
+            {selectedDetailPhoto && selectedDetailPhoto.authorId === userId && (
+              <TouchableOpacity
+                style={styles.detailDeleteBtn}
+                onPress={() => handleDeletePhoto(selectedDetailPhoto)}
+              >
+                <Trash2 color="#FFF" size={16} />
+                <Text style={styles.detailDeleteText}>Delete</Text>
+              </TouchableOpacity>
+            )}
+
             {selectedDetailPhoto && (
               <>
-                <Image source={{ uri: selectedDetailPhoto.imageUrl }} style={styles.fullDetailImage} />
+                {selectedDetailPhoto.imageUrls?.length ? (
+                  <View style={styles.detailCollage}>
+                    {selectedDetailPhoto.imageUrls.slice(0, 4).map((u: string, i: number) => (
+                      <Image key={i} source={{ uri: u }} style={styles.detailCollageTile} />
+                    ))}
+                  </View>
+                ) : (
+                  <Image source={{ uri: selectedDetailPhoto.imageUrl }} style={styles.fullDetailImage} />
+                )}
                 <View style={styles.detailMetaBox}>
                   <Text style={styles.detailTitle}>{selectedDetailPhoto.title}</Text>
                   <View style={styles.dateRow}>
@@ -360,12 +452,12 @@ const styles = StyleSheet.create({
   subtitle: { fontSize: 12, marginTop: 2, marginBottom: 15 },
 
   actionHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: 8 },
-  tabBar: { flexDirection: 'row', gap: 6 },
-  tabBtn: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, paddingHorizontal: 12, borderRadius: 14, gap: 4 },
+  tabBar: { flexDirection: 'row', gap: 8, width: '100%' },
+  tabBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 10, paddingHorizontal: 12, borderRadius: 14, gap: 4, borderWidth: 1, borderColor: 'rgba(128,128,128,0.3)' },
   tabBtnText: { fontSize: 11, fontWeight: '800' },
 
-  addMemoryBtn: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, paddingHorizontal: 12, borderRadius: 14, gap: 4 },
-  addMemoryText: { color: '#FFF', fontWeight: '800', fontSize: 11 },
+  addMemoryBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 10, paddingHorizontal: 12, borderRadius: 14, gap: 4, marginTop: 10, width: '100%' },
+  addMemoryText: { color: '#FFF', fontWeight: '800', fontSize: 12 },
 
   photoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, width: '100%' },
   emptyBox: { width: '100%', padding: 30, borderRadius: 24, borderWidth: 1, alignItems: 'center', gap: 10 },
@@ -373,6 +465,9 @@ const styles = StyleSheet.create({
 
   gridImageWrapper: { width: '48%', height: 160, borderRadius: 18, overflow: 'hidden', borderWidth: 1 },
   gridImage: { width: '100%', height: '100%' },
+  gridCollage: { flexDirection: 'row', flexWrap: 'wrap', width: '100%', height: '100%', backgroundColor: '#000' },
+  gridCollageTile: { width: '50%', height: '50%' },
+  deleteBadge: { position: 'absolute', top: 6, right: 6, backgroundColor: 'rgba(229,62,62,0.95)', padding: 6, borderRadius: 12, zIndex: 5 },
   imageOverlay: { position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: 'rgba(0,0,0,0.6)', padding: 8 },
   imageOverlayTitle: { color: '#FFF', fontSize: 12, fontWeight: '700', textAlign: 'center' },
 
@@ -410,7 +505,12 @@ const styles = StyleSheet.create({
   detailModalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.92)', justifyContent: 'center', alignItems: 'center', padding: 20 },
   detailCard: { width: '100%', borderRadius: 24, overflow: 'hidden' },
   closeDetailBtn: { position: 'absolute', top: 15, right: 15, zIndex: 10, backgroundColor: 'rgba(0,0,0,0.6)', padding: 8, borderRadius: 20 },
+  detailDeleteBtn: { position: 'absolute', top: 15, left: 15, zIndex: 10, backgroundColor: 'rgba(229,62,62,0.95)', paddingHorizontal: 10, paddingVertical: 7, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 4 },
+  detailDeleteText: { color: '#FFF', fontWeight: '800', fontSize: 11 },
   fullDetailImage: { width: '100%', height: 320, resizeMode: 'cover' },
+  detailCollage: { flexDirection: 'row', flexWrap: 'wrap', width: '100%', height: 300, backgroundColor: '#000', gap: 2, padding: 2 },
+  detailCollageTile: { width: '49%', height: '49%' },
+  saveCollageBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 12, paddingHorizontal: 16, borderRadius: 16, gap: 8, marginTop: 14, width: '100%' },
   detailMetaBox: { padding: 20 },
   detailTitle: { color: '#FFF', fontSize: 20, fontWeight: '800' },
   dateRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 },
