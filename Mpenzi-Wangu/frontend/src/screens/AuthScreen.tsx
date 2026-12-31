@@ -16,6 +16,12 @@ import { doc, getDoc, setDoc, runTransaction } from 'firebase/firestore';
 import { auth, db } from '../lib/firebase';
 import { useTheme } from '../context/ThemeContext';
 import { Gender, GENDER_OPTIONS } from '../lib/gender';
+import {
+  DEV_SPACES,
+  DevSpace,
+  DevPersona,
+  openDevPersona,
+} from '../lib/devSpaces';
 
 type Mode = 'login' | 'create' | 'join';
 
@@ -197,68 +203,17 @@ export default function AuthScreen({
     onLoginSuccess(uid, cleanCode);
   };
 
-  // Developer shortcut: only in development builds. One tap, no code and no
-  // form fields. Uses the dev account and a private dev space (code DEVSPC)
-  // so normal users never see it.
-  const handleDevLogin = async () => {
-    const devEmail = process.env.EXPO_PUBLIC_DEV_EMAIL || 'dev@mpenzi-wangu.app';
-    const devPassword = process.env.EXPO_PUBLIC_DEV_PASSWORD || 'MwDev#9182Space';
+  // Developer test spaces: only in development builds. One tap logs in as
+  // any persona. Each persona is a real account in a real couple space, so
+  // you can test both partners and all gender combinations.
+  const handleDevPersona = async (space: DevSpace, persona: DevPersona) => {
     setBusy(true);
     try {
-      let uid = '';
-      try {
-        const cred = await signInWithEmailAndPassword(auth, devEmail, devPassword);
-        uid = cred.user.uid;
-      } catch (error: any) {
-        if (
-          error?.code === 'auth/invalid-credential' ||
-          error?.code === 'auth/user-not-found'
-        ) {
-          try {
-            const cred = await createUserWithEmailAndPassword(auth, devEmail, devPassword);
-            uid = cred.user.uid;
-          } catch (createError: any) {
-            if (createError?.code === 'auth/email-already-in-use') {
-              const cred = await signInWithEmailAndPassword(auth, devEmail, devPassword);
-              uid = cred.user.uid;
-            } else {
-              throw createError;
-            }
-          }
-        } else {
-          throw error;
-        }
-      }
-
-      const devCoupleId = 'DEVSPC';
-      const coupleRef = doc(db, 'couples', devCoupleId);
-      // Rules deny reads of a doc that does not exist yet, so try to create
-      // the space first. If it already exists, verify that we own it.
-      try {
-        await setDoc(coupleRef, {
-          coupleId: devCoupleId,
-          ownerId: uid,
-          members: [uid],
-          status: 'connected',
-          isDev: true,
-          createdAt: new Date().toISOString(),
-        });
-      } catch (createError: any) {
-        if (createError?.code !== 'permission-denied') throw createError;
-        const existing = await getDoc(coupleRef);
-        if (!existing.exists() || existing.data().ownerId !== uid) {
-          throw new Error('DEV_SPACE_TAKEN');
-        }
-      }
-      await setDoc(
-        doc(db, 'users', uid),
-        { email: devEmail, coupleId: devCoupleId, updatedAt: new Date().toISOString() },
-        { merge: true }
-      );
-      onLoginSuccess(uid, devCoupleId);
+      const { uid, coupleId } = await openDevPersona(space, persona);
+      onLoginSuccess(uid, coupleId);
     } catch (error: any) {
-      if (error?.message === 'DEV_SPACE_TAKEN') {
-        Alert.alert('Dev Space', 'The dev space is already owned by another account.');
+      if (error?.message === 'DEV_SPACE_FULL') {
+        Alert.alert('Dev Space Full', `Space ${space.code} already has two other accounts.`);
       } else {
         const code = error?.code ? ` (${error.code})` : '';
         Alert.alert('Dev Space Error', `${error?.message || 'Could not open dev space.'}${code}`);
@@ -446,15 +401,43 @@ export default function AuthScreen({
           </TouchableOpacity>
 
           {__DEV__ && (
-            <TouchableOpacity
-              style={[styles.devButton, { borderColor: colors.border }, busy && { opacity: 0.7 }]}
-              onPress={handleDevLogin}
-              disabled={busy}
-            >
-              <Text style={[styles.devButtonText, { color: colors.subText }]}>
-Enter Developer Space (1 tap, no code)
+            <View style={[styles.devPanel, { borderColor: colors.border, backgroundColor: colors.background }]}>
+              <Text style={[styles.devTitle, { color: colors.inputText }]}>Developer test spaces</Text>
+              <Text style={[styles.devHint, { color: colors.subText }]}>
+                Tap a person to enter. Log out, then enter the other person in the same space to test chat, calls, Partner View and Mwezi Care. Couple 1 and Couple 2 let you test two spaces side by side.
               </Text>
-            </TouchableOpacity>
+              {DEV_SPACES.map((space) => (
+                <View key={space.code} style={styles.devSpace}>
+                  <Text style={[styles.devSpaceTitle, { color: colors.inputText }]}>
+                    {space.title}
+                  </Text>
+                  <Text style={[styles.devHint, { color: colors.subText }]}>
+                    Code {space.code}
+                  </Text>
+                  <View style={styles.devRow}>
+                    {space.personas.map((persona) => (
+                      <TouchableOpacity
+                        key={persona.id}
+                        style={[
+                          styles.devPersonaBtn,
+                          { borderColor: colors.border, backgroundColor: colors.cardBg },
+                          busy && { opacity: 0.6 },
+                        ]}
+                        onPress={() => handleDevPersona(space, persona)}
+                        disabled={busy}
+                      >
+                        <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 12 }}>
+                          {persona.name}
+                        </Text>
+                        <Text style={{ color: colors.subText, fontSize: 9, fontWeight: '700' }}>
+                          {persona.gender === 'male' ? 'Male' : 'Female'}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </View>
+              ))}
+            </View>
           )}
         </View>
       </ScrollView>
@@ -506,6 +489,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   devButtonText: { fontSize: 12, fontWeight: '700' },
+  devPanel: { marginTop: 14, padding: 12, borderRadius: 14, borderWidth: 1, borderStyle: 'dashed' },
+  devTitle: { fontSize: 13, fontWeight: '800', marginBottom: 4 },
+  devHint: { fontSize: 10, lineHeight: 15, marginBottom: 4 },
+  devSpace: { marginTop: 10 },
+  devSpaceTitle: { fontSize: 11, fontWeight: '800' },
+  devRow: { flexDirection: 'row', gap: 8, marginTop: 4 },
+  devPersonaBtn: { flex: 1, paddingVertical: 8, borderRadius: 10, borderWidth: 1, alignItems: 'center' },
   genderLabel: { fontSize: 12, fontWeight: '800', marginBottom: 6 },
   genderRow: { flexDirection: 'row', gap: 8 },
   genderBtn: { flex: 1, paddingVertical: 10, paddingHorizontal: 8, borderRadius: 12, borderWidth: 2, alignItems: 'center' },
