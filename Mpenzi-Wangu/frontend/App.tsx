@@ -174,6 +174,10 @@ function MainApp() {
             userId={session.userId}
             coupleId={session.coupleId}
             onLogout={handleLogout}
+            onDevSwitch={(uid, cid) => {
+              setActiveTab('home');
+              setSession({ userId: uid, coupleId: cid });
+            }}
             onSpaceLeft={() => {
               setSession(null);
               setActiveTab('home');

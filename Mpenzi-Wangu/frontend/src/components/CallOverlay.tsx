@@ -4,7 +4,6 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
-  Image,
   Modal,
   SafeAreaView,
   ActivityIndicator,
@@ -19,6 +18,7 @@ import {
   Heart,
   ChevronDown,
   Phone,
+  User,
 } from 'lucide-react-native';
 import {
   doc,
@@ -657,15 +657,14 @@ export default function CallOverlay({
                 ) : (
                   <View style={styles.profileSection}>
                     <View style={styles.avatarContainer}>
-                      <Image
-                        source={{
-                          uri: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400',
-                        }}
+                      <View
                         style={[
                           styles.avatar,
-                          { borderColor: colors.primary, shadowColor: colors.primary },
+                          { borderColor: colors.primary, backgroundColor: colors.background },
                         ]}
-                      />
+                      >
+                        <User color={colors.primary} size={56} />
+                      </View>
                     </View>
                     <Text style={[styles.partnerName, { color: colors.inputText }]}>
                       {partnerLabel}
@@ -801,6 +800,8 @@ const styles = StyleSheet.create({
     height: 140,
     borderRadius: 70,
     borderWidth: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   partnerName: { fontSize: 26, fontWeight: '800', marginTop: 10, textAlign: 'center' },
   statusText: { fontSize: 15, fontWeight: '700', marginTop: 6, textAlign: 'center' },

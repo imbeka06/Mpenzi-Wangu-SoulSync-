@@ -61,7 +61,7 @@ import {
 import { db } from '../lib/firebase';
 import { useTheme } from '../context/ThemeContext';
 import * as Mw from '../lib/mwezi';
-import { genderOf } from '../lib/gender';
+import { genderOf, type Gender } from '../lib/gender';
 
 type Tab = 'calendar' | 'log' | 'insights' | 'journal' | 'learn' | 'sos';
 type RawPeriod = Mw.PeriodEntry & { docId?: string; ownerId?: string };
@@ -161,6 +161,7 @@ export default function CycleScreen({
   const [legacyProfile, setLegacyProfile] = useState<Mw.MweziProfile | null>(null);
   const [members, setMembers] = useState<string[]>([]);
   const [genders, setGenders] = useState<Record<string, string>>({});
+  const [userGender, setUserGender] = useState<Gender | ''>('');
   const [rawPeriods, setRawPeriods] = useState<RawPeriod[]>([]);
   const [rawLogs, setRawLogs] = useState<Record<string, RawLog>>({});
   const [journal, setJournal] = useState<Mw.JournalNote[]>([]);
@@ -263,6 +264,34 @@ export default function CycleScreen({
     }
   };
 
+  // Gender saved on this user's profile is a safe fallback when the couple
+  // document has no gender entry yet.
+  useEffect(() => {
+    if (!userId) {
+      setUserGender('');
+      return;
+    }
+    const unsub = onSnapshot(
+      doc(db, 'users', userId),
+      (snap) => {
+        if (snap.exists()) setUserGender(genderOf(snap.data().gender));
+      },
+      () => {}
+    );
+    return unsub;
+  }, [userId]);
+
+  // Clear profile state when the logged-in person changes (dev persona switch).
+  useEffect(() => {
+    setMyProfile(null);
+    setPartnerProfile(null);
+    setJournal([]);
+    setSharedNotes([]);
+    setView('her');
+    setTab('calendar');
+    setLoaded(false);
+  }, [userId]);
+
   // ---- Couple members and genders -----------------------------------------
 
   useEffect(() => {
@@ -310,7 +339,7 @@ export default function CycleScreen({
   const legacyFallbackOwner =
     legacyOwner || members.find((m) => genders[m] === 'female') || userId || '';
 
-  const myGender: 'male' | 'female' = (genderOf(genders[userId]) ||
+  const myGender: 'male' | 'female' = (genderOf(genders[userId]) || userGender ||
     (legacyOwner && legacyOwner !== userId ? 'male' : 'female')) as 'male' | 'female';
   const partnerGender: 'male' | 'female' | '' = partnerId
     ? ((genderOf(genders[partnerId]) ||
@@ -1344,8 +1373,8 @@ export default function CycleScreen({
           </Text>
           <Text style={[styles.tiny, { color: colors.subText, marginTop: 8 }]}>
             {lang === 'sw'
-              ? 'Umechagua jinsia isiyo sahihi? Ibonyeze kwenye Settings → I am.'
-              : 'Wrong gender? You can change it in Settings → I am.'}
+              ? 'Jinsia huchaguliwa mwanzoni kabisa, wakati wa kufungua au kujiunga na space.'
+              : 'Gender is chosen at the start, when you create or join a space.'}
           </Text>
           <TouchableOpacity
             style={[styles.primaryBtn, { backgroundColor: colors.primary, marginTop: 12 }]}

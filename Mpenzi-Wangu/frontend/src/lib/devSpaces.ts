@@ -61,7 +61,13 @@ const signInOrCreate = async (email: string, password: string) => {
     const cred = await signInWithEmailAndPassword(auth, email, password);
     return cred.user.uid;
   } catch (error: any) {
-    if (error?.code !== 'auth/invalid-credential' && error?.code !== 'auth/user-not-found') {
+    const invalidCodes = [
+      'auth/invalid-credential',
+      'auth/invalid-login-credentials',
+      'auth/wrong-password',
+      'auth/user-not-found',
+    ];
+    if (!invalidCodes.includes(error?.code)) {
       throw error;
     }
     try {

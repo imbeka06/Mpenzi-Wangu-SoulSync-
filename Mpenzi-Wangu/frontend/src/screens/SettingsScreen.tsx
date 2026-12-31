@@ -10,23 +10,26 @@ import {
   Alert,
   ActivityIndicator,
 } from 'react-native';
-import { Camera, Save, Check, LogOut, Users, UserMinus, EyeOff } from 'lucide-react-native';
+import { Camera, Save, Check, LogOut, Users, UserMinus, EyeOff, User } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { doc, getDoc, setDoc, updateDoc, onSnapshot } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useTheme, ThemeKey, THEMES } from '../context/ThemeContext';
 import { getAppIconName, isIconSwitchAvailable, setAppIcon } from '../lib/appIcon';
 import { Gender, GENDER_OPTIONS, genderOf } from '../lib/gender';
+import { DEV_SPACES, DevPersona, openDevPersona } from '../lib/devSpaces';
 
 export default function SettingsScreen({
   userId,
   coupleId,
   onLogout,
+  onDevSwitch,
   onSpaceLeft,
 }: {
   userId: string;
   coupleId: string;
   onLogout?: () => void;
+  onDevSwitch?: (userId: string, coupleId: string) => void;
   onSpaceLeft?: () => void;
 }) {
   const { themeKey, setThemeKey, colors } = useTheme();
@@ -35,6 +38,9 @@ export default function SettingsScreen({
   const [aboutBio, setAboutBio] = useState('');
   const [avatarUrl, setAvatarUrl] = useState('');
   const [gender, setGender] = useState<Gender | ''>('');
+  const [savedGender, setSavedGender] = useState<Gender | ''>('');
+  const [userEmail, setUserEmail] = useState('');
+  const [devBusy, setDevBusy] = useState('');
   const [saving, setSaving] = useState(false);
   const [members, setMembers] = useState<string[]>([]);
   const [genders, setGenders] = useState<Record<string, string>>({});
@@ -67,6 +73,8 @@ export default function SettingsScreen({
           if (data.aboutBio) setAboutBio(data.aboutBio);
           if (data.avatarUrl) setAvatarUrl(data.avatarUrl);
           setGender(genderOf(data.gender));
+          setSavedGender(genderOf(data.gender));
+          setUserEmail(data.email || '');
           if (data.themeKey === 'system' || data.themeKey in THEMES) {
             setThemeKey(data.themeKey);
           }
@@ -100,6 +108,21 @@ export default function SettingsScreen({
   }, [coupleId]);
 
   const partnerId = members.find((m) => m !== userId) || '';
+  const devSpace = __DEV__ ? DEV_SPACES.find((s) => s.code === coupleId) : undefined;
+  const effectiveGender = savedGender || genderOf(genders[userId]);
+
+  const handleDevSwitch = async (persona: DevPersona) => {
+    if (!devSpace) return;
+    setDevBusy(persona.id);
+    try {
+      const result = await openDevPersona(devSpace, persona);
+      onDevSwitch?.(result.uid, result.coupleId);
+    } catch (error: any) {
+      Alert.alert('Dev Switch Error', error?.message || 'Could not switch persona.');
+    } finally {
+      setDevBusy('');
+    }
+  };
 
   useEffect(() => {
     setIconAvailable(isIconSwitchAvailable());
@@ -239,8 +262,9 @@ export default function SettingsScreen({
       const validAvatar =
         avatarUrl.startsWith('http') || avatarUrl.startsWith('data:image')
           ? avatarUrl
-          : 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200';
+          : '';
 
+      const nextGender = effectiveGender || gender;
       const userRef = doc(db, 'users', userId);
       await setDoc(
         userRef,
@@ -250,15 +274,18 @@ export default function SettingsScreen({
           avatarUrl: validAvatar,
           themeKey,
           coupleId,
-          gender: gender || '',
+          gender: nextGender || '',
           updatedAt: new Date().toISOString(),
         },
         { merge: true }
       );
-      if (gender && coupleId) {
+      // Gender is chosen at sign-up only. If an old account has no gender yet,
+      // save it once, and update only this user's key in the shared map.
+      if (!effectiveGender && gender && coupleId) {
         await updateDoc(doc(db, 'couples', coupleId), {
-          genders: { ...genders, [userId]: gender },
+          [`genders.${userId}`]: gender,
         }).catch(() => {});
+        setSavedGender(gender);
       }
 
       Alert.alert('Success 💕', 'Profile saved.');
@@ -282,12 +309,22 @@ export default function SettingsScreen({
       {/* Avatar Card */}
       <View style={[styles.card, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
         <TouchableOpacity style={styles.avatarWrapper} onPress={pickImage}>
-          <Image
-            source={{
-              uri: avatarUrl || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200',
-            }}
-            style={[styles.avatarImage, { borderColor: colors.primary }]}
-          />
+          {avatarUrl ? (
+            <Image
+              source={{ uri: avatarUrl }}
+              style={[styles.avatarImage, { borderColor: colors.primary }]}
+            />
+          ) : (
+            <View
+              style={[
+                styles.avatarImage,
+                styles.avatarPlaceholder,
+                { borderColor: colors.primary, backgroundColor: colors.background },
+              ]}
+            >
+              <User color={colors.primary} size={34} />
+            </View>
+          )}
           <View style={[styles.cameraBadge, { backgroundColor: colors.primary }]}>
             <Camera color="#FFF" size={16} />
           </View>
@@ -373,19 +410,24 @@ export default function SettingsScreen({
       <View style={[styles.card, { backgroundColor: colors.cardBg, borderColor: colors.border, alignItems: 'stretch' }]}>
         <Text style={[styles.label, { color: colors.inputText }]}>I am</Text>
         <Text style={[styles.themeHint, { color: colors.subText }]}>
-          This sets Mwezi Care. A female logs her own periods. A male has no periods and opens Partner View.
+          {effectiveGender
+            ? 'Gender is chosen when you create or join a space. It does not change later.'
+            : 'Choose your gender once. A female logs her own periods in Mwezi Care. A male has no periods and opens Partner View.'}
         </Text>
         <View style={styles.iconRow}>
           {GENDER_OPTIONS.map((g) => {
-            const active = gender === g.key;
+            const shown = effectiveGender || gender;
+            const active = shown === g.key;
             return (
               <TouchableOpacity
                 key={g.key}
+                disabled={!!effectiveGender}
                 style={[
                   styles.iconBtn,
                   {
                     borderColor: active ? colors.primary : colors.border,
                     backgroundColor: active ? colors.primary : colors.background,
+                    opacity: effectiveGender && !active ? 0.5 : 1,
                   },
                 ]}
                 onPress={() => setGender(g.key)}
@@ -399,6 +441,43 @@ export default function SettingsScreen({
           })}
         </View>
       </View>
+
+      {/* Developer persona switch: dev builds only, when in a dev test space */}
+      {__DEV__ && devSpace && (
+        <View style={[styles.card, { backgroundColor: colors.cardBg, borderColor: colors.border, alignItems: 'stretch' }]}>
+          <Text style={[styles.label, { color: colors.inputText }]}>Dev persona switch</Text>
+          <Text style={[styles.themeHint, { color: colors.subText }]}>Tap a person to log in as them in this space. Test chat, calls and Mwezi Care from both sides.</Text>
+          <View style={styles.iconRow}>
+            {devSpace.personas.map((p) => {
+              const isCurrent = !!userEmail && userEmail.toLowerCase() === p.email.toLowerCase();
+              return (
+                <TouchableOpacity
+                  key={p.id}
+                  disabled={!!devBusy || isCurrent}
+                  style={[
+                    styles.iconBtn,
+                    {
+                      flexDirection: 'column',
+                      gap: 2,
+                      borderColor: isCurrent ? colors.primary : colors.border,
+                      backgroundColor: isCurrent ? colors.primary : colors.background,
+                      opacity: devBusy && devBusy !== p.id ? 0.5 : 1,
+                    },
+                  ]}
+                  onPress={() => handleDevSwitch(p)}
+                >
+                  <Text style={{ color: isCurrent ? '#FFF' : colors.inputText, fontWeight: '800', fontSize: 12 }}>
+                    {p.name}
+                  </Text>
+                  <Text style={{ color: isCurrent ? '#FFF' : colors.subText, fontSize: 9, fontWeight: '700' }}>
+                    {p.gender === 'male' ? 'Male' : 'Female'}{isCurrent ? ' · you' : ''}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </View>
+      )}
 
       {/* Theme Picker */}
       <View style={[styles.card, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
@@ -504,6 +583,7 @@ const styles = StyleSheet.create({
   card: { borderRadius: 18, padding: 16, borderWidth: 1, marginBottom: 12, alignItems: 'center' },
   avatarWrapper: { position: 'relative', marginBottom: 8 },
   avatarImage: { width: 88, height: 88, borderRadius: 44, borderWidth: 3 },
+  avatarPlaceholder: { alignItems: 'center', justifyContent: 'center' },
   cameraBadge: { position: 'absolute', bottom: 0, right: 0, padding: 7, borderRadius: 18 },
   pickText: { fontSize: 12, fontWeight: '700', marginTop: 4 },
   label: { fontSize: 13, fontWeight: '700', alignSelf: 'flex-start', marginBottom: 6 },
