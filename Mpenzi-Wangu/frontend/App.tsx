@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { Home, MessageCircle, Music, Calendar, Settings } from 'lucide-react-native';
+import { Home, MessageCircle, Music, Calendar, PenTool, Settings } from 'lucide-react-native';
 import { onAuthStateChanged, signOut } from '@firebase/auth';
 import { doc, getDoc, onSnapshot } from 'firebase/firestore';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -181,6 +181,7 @@ function MainApp() {
     { key: 'chat', label: 'Talk', Icon: MessageCircle },
     { key: 'music', label: 'Music', Icon: Music },
     { key: 'cycle', label: 'Mwezi', Icon: Calendar },
+    { key: 'sweetNotes', label: 'Notes', Icon: PenTool },
     { key: 'settings', label: 'Settings', Icon: Settings },
   ];
 
