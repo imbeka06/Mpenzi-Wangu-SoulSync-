@@ -282,7 +282,7 @@ export default function ChatScreen({
                     ? item.pending
                       ? 'Sending…'
                       : item.readAt
-                        ? `Seen ${formatTime(item.readAt)}`
+                        ? `Sent ${formatTime(item.createdAt)} · Seen ${formatTime(item.readAt)}`
                         : `Sent ${formatTime(item.createdAt)}`
                     : formatTime(item.createdAt)}
                 </Text>
