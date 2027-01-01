@@ -26,6 +26,7 @@ import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import { File, Paths } from 'expo-file-system';
 import { db } from '../lib/firebase';
 import { useTheme } from '../context/ThemeContext';
+import { logActivity } from '../lib/activity';
 import CallOverlay from '../components/CallOverlay';
 
 // Decode a base64 voice note into bytes so it can play from a temp file.
@@ -152,6 +153,13 @@ export default function ChatScreen({
         senderId: userId,
         createdAt: serverTimestamp(),
         readAt: null,
+      });
+      logActivity({
+        coupleId,
+        actorId: userId,
+        type: 'chat',
+        title: 'New message from Mpenzi 💕',
+        body: messageText,
       });
     } catch (e) {
       console.log('Error sending message:', e);
