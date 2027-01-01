@@ -124,6 +124,8 @@ export default function ChatScreen({
       const fetchedMessages = snapshot.docs.map((doc) => ({
         id: doc.id,
         ...doc.data(),
+        // True while the message is only on this phone (no internet yet).
+        pending: doc.metadata.hasPendingWrites,
       }));
       setMessages(fetchedMessages);
     });
@@ -266,7 +268,7 @@ export default function ChatScreen({
                   {item.text}
                 </Text>
               )}
-              {!!formatTime(item.createdAt) && (
+              {(!!formatTime(item.createdAt) || (isMe && item.pending)) && (
                 <Text
                   style={{
                     color: isMe ? 'rgba(255,255,255,0.85)' : colors.subText,
@@ -277,9 +279,11 @@ export default function ChatScreen({
                   }}
                 >
                   {isMe
-                    ? item.readAt
-                      ? `Seen ${formatTime(item.readAt)}`
-                      : `Sent ${formatTime(item.createdAt)}`
+                    ? item.pending
+                      ? 'Sending…'
+                      : item.readAt
+                        ? `Seen ${formatTime(item.readAt)}`
+                        : `Sent ${formatTime(item.createdAt)}`
                     : formatTime(item.createdAt)}
                 </Text>
               )}
