@@ -47,6 +47,13 @@ const decodeBase64 = (b64: string): Uint8Array => {
   return out.slice(0, p);
 };
 
+// Short time label like "14:05" for a message timestamp.
+const formatTime = (ts: any): string => {
+  const d = ts?.toDate ? ts.toDate() : ts ? new Date(ts) : null;
+  if (!d || isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+};
+
 const EMOJI_CATEGORIES = {
   Love: ['💕', '💖', '🥰', '❤️', '💌', '🌹', '💋', '💍'],
   Ewe: ['🐑', '🐐', '🧸', '🌾', '🐾', '🌸'],
@@ -232,6 +239,19 @@ export default function ChatScreen({
                   }}
                 >
                   {item.text}
+                </Text>
+              )}
+              {!!formatTime(item.createdAt) && (
+                <Text
+                  style={{
+                    color: isMe ? 'rgba(255,255,255,0.85)' : colors.subText,
+                    fontSize: 10,
+                    marginTop: 3,
+                    alignSelf: 'flex-end',
+                    fontWeight: '600',
+                  }}
+                >
+                  {formatTime(item.createdAt)}
                 </Text>
               )}
             </View>
