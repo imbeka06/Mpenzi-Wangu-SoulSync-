@@ -5,7 +5,7 @@ import { getFirestore, initializeFirestore, persistentLocalCache } from 'firebas
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const firebaseConfig = {
-  apiKey: "AIzaSyCGSUwZpKCRPdmcrwm8gYK0n3fSphsS7TM",
+  apiKey: process.env.EXPO_PUBLIC_FIREBASE_API_KEY ?? "",
   authDomain: "mpenzi-wangu.firebaseapp.com",
   projectId: "mpenzi-wangu",
   storageBucket: "mpenzi-wangu.firebasestorage.app",

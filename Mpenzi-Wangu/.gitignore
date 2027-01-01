@@ -20,6 +20,12 @@ package-lock.json
 *.service-account.json
 backend/src/config/firebase-service-account.json
 
+# Firebase client configs (contain API keys) - provided locally and as EAS secret files
+google-services.json
+**/google-services.json
+GoogleService-Info.plist
+**/GoogleService-Info.plist
+
 # ==========================================
 # Expo & React Native Build Outputs
 # ==========================================
