@@ -1107,6 +1107,73 @@ export default function CycleScreen({
     );
   }
 
+  // Privacy tools: PIN lock and safety mode. Shown on My Care and on the male Mwezi page.
+  const renderPrivacyCard = () => (
+    <View style={[card, { marginTop: 12 }]}>
+      <View style={styles.titleRow}>
+        <Lock color={colors.primary} size={16} />
+        <Text style={[styles.cardTitle, { color: colors.inputText, marginBottom: 0 }]}>
+          {lang === 'sw' ? 'Faragha: PIN na hali ya usalama' : 'Privacy: PIN lock and safety mode'}
+        </Text>
+      </View>
+      <Text style={[styles.tiny, { color: colors.subText, marginTop: 4 }]}>
+        {lang === 'sw'
+          ? 'PIN inakaa kwenye simu hii tu na inalinda Mwezi Care. Hali ya usalama inabadilisha ukurasa kuwa orodha ya kawaida ya manunuzi. Bonyeza jina "Notes" mara 5 kurudi. Data yako haiuuzwi.'
+          : 'The PIN stays on this phone only and locks Mwezi Care. Safety mode changes the page to a plain shopping list. Tap the title "Notes" 5 times to come back. Your data is never sold.'}
+      </Text>
+      <Text style={[styles.miniLabel, { color: colors.inputText }]}>
+        {storedPin
+          ? lang === 'sw' ? 'PIN imewekwa. Badilisha au ondoa:' : 'PIN is set. Change or remove it:'
+          : lang === 'sw' ? 'Weka PIN ya tarakimu 4' : 'Set a 4-digit PIN'}
+      </Text>
+      <PasswordInput
+        containerStyle={{ width: '100%', marginBottom: 10 }}
+        inputStyle={[
+          styles.input,
+          {
+            backgroundColor: colors.background,
+            borderColor: colors.border,
+            color: colors.inputText,
+          },
+        ]}
+        iconColor={colors.subText}
+        placeholder={lang === 'sw' ? 'PIN mpya (tarakimu 4)' : 'New PIN (4 digits)'}
+        placeholderTextColor={colors.subText}
+        keyboardType="number-pad"
+        maxLength={4}
+        value={newPin}
+        onChangeText={setNewPin}
+      />
+      <View style={styles.btnRow}>
+        <TouchableOpacity
+          style={[styles.primaryBtn, { backgroundColor: colors.primary, flex: 1, marginTop: 0 }]}
+          onPress={savePin}
+        >
+          <Text style={styles.primaryBtnText}>{lang === 'sw' ? 'Hifadhi PIN' : 'Save PIN'}</Text>
+        </TouchableOpacity>
+        {storedPin ? (
+          <TouchableOpacity
+            style={[styles.outlineBtn, { borderColor: '#E53E3E', flex: 1 }]}
+            onPress={removePin}
+          >
+            <Text style={{ color: '#E53E3E', fontWeight: '800', fontSize: 12 }}>
+              {lang === 'sw' ? 'Ondoa PIN' : 'Remove PIN'}
+            </Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
+      <TouchableOpacity
+        style={[styles.outlineBtn, { borderColor: colors.border, marginTop: 8 }]}
+        onPress={() => setSafeMode(true)}
+      >
+        <EyeOff color={colors.primary} size={14} />
+        <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 12, marginLeft: 6 }}>
+          {lang === 'sw' ? 'Ficha ukurasa sasa (hali ya usalama)' : 'Hide this page now (safety mode)'}
+        </Text>
+      </TouchableOpacity>
+    </View>
+  );
+
   // =========================================================================
   // PARTNER VIEW
   // =========================================================================
@@ -1134,6 +1201,14 @@ export default function CycleScreen({
           >
             <EyeOff color={colors.subText} size={16} />
           </TouchableOpacity>
+          {storedPin ? (
+            <TouchableOpacity
+              style={[styles.iconCircle, { borderColor: colors.border, backgroundColor: colors.cardBg }]}
+              onPress={() => setLocked(true)}
+            >
+              <Lock color={colors.subText} size={16} />
+            </TouchableOpacity>
+          ) : null}
         </View>
         <Text style={[styles.screenSub, { color: colors.subText }]}>
           {lang === 'sw'
@@ -1364,6 +1439,14 @@ export default function CycleScreen({
           >
             <EyeOff color={colors.subText} size={15} />
           </TouchableOpacity>
+          {storedPin ? (
+            <TouchableOpacity
+              style={[styles.iconCircle, { borderColor: colors.border, backgroundColor: colors.cardBg }]}
+              onPress={() => setLocked(true)}
+            >
+              <Lock color={colors.subText} size={15} />
+            </TouchableOpacity>
+          ) : null}
         </View>
         <Text style={[styles.screenSub, { color: colors.subText }]}>
           {lang === 'sw'
@@ -1409,6 +1492,8 @@ export default function CycleScreen({
             </Text>
           </TouchableOpacity>
         </View>
+        {renderPrivacyCard()}
+
       </ScrollView>
     );
   }
@@ -2691,70 +2776,7 @@ export default function CycleScreen({
                 ))}
               </View>
 
-              {/* Privacy tools: PIN lock and safety mode */}
-              <View style={[card, { marginTop: 12 }]}>
-                <View style={styles.titleRow}>
-                  <Lock color={colors.primary} size={16} />
-                  <Text style={[styles.cardTitle, { color: colors.inputText, marginBottom: 0 }]}>
-                    {lang === 'sw' ? 'Faragha: PIN na hali ya usalama' : 'Privacy: PIN lock and safety mode'}
-                  </Text>
-                </View>
-                <Text style={[styles.tiny, { color: colors.subText, marginTop: 4 }]}>
-                  {lang === 'sw'
-                    ? 'PIN inakaa kwenye simu hii tu na inalinda Mwezi Care. Hali ya usalama inabadilisha ukurasa kuwa orodha ya kawaida ya manunuzi. Bonyeza jina "Notes" mara 5 kurudi. Data yako haiuuzwi.'
-                    : 'The PIN stays on this phone only and locks Mwezi Care. Safety mode changes the page to a plain shopping list. Tap the title "Notes" 5 times to come back. Your data is never sold.'}
-                </Text>
-                <Text style={[styles.miniLabel, { color: colors.inputText }]}>
-                  {storedPin
-                    ? lang === 'sw' ? 'PIN imewekwa. Badilisha au ondoa:' : 'PIN is set. Change or remove it:'
-                    : lang === 'sw' ? 'Weka PIN ya tarakimu 4' : 'Set a 4-digit PIN'}
-                </Text>
-                <PasswordInput
-                  containerStyle={{ width: '100%', marginBottom: 10 }}
-                  inputStyle={[
-                    styles.input,
-                    {
-                      backgroundColor: colors.background,
-                      borderColor: colors.border,
-                      color: colors.inputText,
-                    },
-                  ]}
-                  iconColor={colors.subText}
-                  placeholder={lang === 'sw' ? 'PIN mpya (tarakimu 4)' : 'New PIN (4 digits)'}
-                  placeholderTextColor={colors.subText}
-                  keyboardType="number-pad"
-                  maxLength={4}
-                  value={newPin}
-                  onChangeText={setNewPin}
-                />
-                <View style={styles.btnRow}>
-                  <TouchableOpacity
-                    style={[styles.primaryBtn, { backgroundColor: colors.primary, flex: 1, marginTop: 0 }]}
-                    onPress={savePin}
-                  >
-                    <Text style={styles.primaryBtnText}>{lang === 'sw' ? 'Hifadhi PIN' : 'Save PIN'}</Text>
-                  </TouchableOpacity>
-                  {storedPin ? (
-                    <TouchableOpacity
-                      style={[styles.outlineBtn, { borderColor: '#E53E3E', flex: 1 }]}
-                      onPress={removePin}
-                    >
-                      <Text style={{ color: '#E53E3E', fontWeight: '800', fontSize: 12 }}>
-                        {lang === 'sw' ? 'Ondoa PIN' : 'Remove PIN'}
-                      </Text>
-                    </TouchableOpacity>
-                  ) : null}
-                </View>
-                <TouchableOpacity
-                  style={[styles.outlineBtn, { borderColor: colors.border, marginTop: 8 }]}
-                  onPress={() => setSafeMode(true)}
-                >
-                  <EyeOff color={colors.primary} size={14} />
-                  <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 12, marginLeft: 6 }}>
-                    {lang === 'sw' ? 'Ficha ukurasa sasa (hali ya usalama)' : 'Hide this page now (safety mode)'}
-                  </Text>
-                </TouchableOpacity>
-              </View>
+                {renderPrivacyCard()}
             </View>
           )}
 
