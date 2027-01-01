@@ -1,0 +1,40 @@
+{
+  "project_info": {
+    "project_number": "501946343426",
+    "firebase_url": "https://mpenzi-wangu-default-rtdb.firebaseio.com",
+    "project_id": "mpenzi-wangu",
+    "storage_bucket": "mpenzi-wangu.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:501946343426:android:5e4fe5a834d6c1cafdc71b",
+        "android_client_info": {
+          "package_name": "com.imbeka.MpenziWangu"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "501946343426-kff72lj0jrf4bf1kfiplq6mlk6tagdef.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDsrWLopzbxQeQCuwO-StsaVwUeU7i2oYo"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "501946343426-kff72lj0jrf4bf1kfiplq6mlk6tagdef.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

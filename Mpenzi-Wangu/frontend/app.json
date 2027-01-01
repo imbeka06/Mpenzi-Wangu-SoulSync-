@@ -25,6 +25,7 @@
       "softwareKeyboardLayoutMode": "resize",
       "userInterfaceStyle": "automatic",
       "package": "com.imbeka.MpenziWangu",
+      "googleServicesFile": "./google-services.json",
       "permissions": ["CAMERA", "RECORD_AUDIO", "MODIFY_AUDIO_SETTINGS"]
     },
     "web": {
