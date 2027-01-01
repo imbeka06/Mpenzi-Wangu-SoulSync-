@@ -19,14 +19,8 @@ import { getAppIconName, isIconSwitchAvailable, setAppIcon } from '../lib/appIco
 import { Gender, GENDER_OPTIONS, genderOf } from '../lib/gender';
 import PasswordInput from '../components/PasswordInput';
 import { DEV_SPACES, DevPersona, openDevPersona } from '../lib/devSpaces';
-import {
-  LockMode,
-  getLockConfig,
-  isBiometricAvailable,
-  setLockOff,
-  setBiometricLock,
-  setPasswordLock,
-} from '../lib/appLock';
+import { LockMode, getLockConfig, isBiometricAvailable, setLockOff, setBiometricLock, setPasswordLock } from '../lib/appLock';
+import { pauseAppLock, resumeAppLock } from '../lib/lockPause';
 
 export default function SettingsScreen({
   userId,
@@ -238,31 +232,40 @@ export default function SettingsScreen({
   };
 
   const pickImage = async () => {
-    const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permissionResult.granted) {
-      Alert.alert('Permission Needed', 'Gallery access is required.');
-      return;
-    }
-
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      allowsEditing: true,
-      aspect: [1, 1],
-      quality: 0.25,
-      base64: true,
-    });
-
-    const asset = !result.canceled ? result.assets[0] : null;
-    if (asset?.base64) {
-      // Small photo stored inside the profile, so the partner can see it on any phone.
-      if (asset.base64.length > 600000) {
-        Alert.alert('Photo Too Large', 'Choose a smaller photo or crop it more.');
-      } else {
-        const mime = asset.mimeType || 'image/jpeg';
-        setAvatarUrl(`data:${mime};base64,${asset.base64}`);
+    // The phone gallery and permission dialogs send the app to the background.
+    // Pause the app lock so the fingerprint screen does not cover the picker.
+    pauseAppLock();
+    try {
+      const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permissionResult.granted) {
+        Alert.alert('Permission Needed', 'Gallery access is required.');
+        return;
       }
-    } else if (asset?.uri) {
-      Alert.alert('Photo Not Saved', 'Could not read this photo. Try another one.');
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.25,
+        base64: true,
+      });
+
+      const asset = !result.canceled ? result.assets[0] : null;
+      if (asset?.base64) {
+        // Small photo stored inside the profile, so the partner can see it on any phone.
+        if (asset.base64.length > 600000) {
+          Alert.alert('Photo Too Large', 'Choose a smaller photo or crop it more.');
+        } else {
+          const mime = asset.mimeType || 'image/jpeg';
+          setAvatarUrl(`data:${mime};base64,${asset.base64}`);
+        }
+      } else if (asset?.uri) {
+        Alert.alert('Photo Not Saved', 'Could not read this photo. Try another one.');
+      }
+    } catch (e: any) {
+      Alert.alert('Photo Error', e?.message || 'Could not open the gallery.');
+    } finally {
+      resumeAppLock();
     }
   };
 

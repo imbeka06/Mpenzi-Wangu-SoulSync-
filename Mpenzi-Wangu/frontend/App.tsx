@@ -20,6 +20,7 @@ import SettingsScreen from './src/screens/SettingsScreen';
 import CallOverlay, { ActiveCallInfo } from './src/components/CallOverlay';
 import LockScreen from './src/components/LockScreen';
 import { getLockConfig, LockConfig } from './src/lib/appLock';
+import { isAppLockPaused } from './src/lib/lockPause';
 import { registerPushToken, setupNotifications } from './src/lib/notifications';
 
 type Tab = 'home' | 'chat' | 'cycle' | 'sweetNotes' | 'gallery' | 'music' | 'sos' | 'settings';
@@ -51,6 +52,8 @@ function MainApp() {
   useEffect(() => {
     const sub = AppState.addEventListener('change', async (next) => {
       if (next === 'active') return;
+      // Do not lock while the photo picker or a permission dialog is open.
+      if (isAppLockPaused()) return;
       const config = await getLockConfig();
       setLockConfig(config);
       if (config.mode !== 'off' && auth.currentUser) setLocked(true);

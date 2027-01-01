@@ -34,6 +34,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useTheme } from '../context/ThemeContext';
+import { pauseAppLock, resumeAppLock } from '../lib/lockPause';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -93,30 +94,39 @@ export default function GalleryScreen({
 
   // Image Picker from Device Gallery
   const handlePickImage = async () => {
-    const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permissionResult.granted) {
-      Alert.alert('Permission Required', 'Please allow access to your photo gallery.');
-      return;
-    }
-
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      allowsEditing: true,
-      quality: 0.3,
-      base64: true,
-    });
-
-    const asset = !result.canceled ? result.assets[0] : null;
-    if (asset?.base64) {
-      // Store a small copy in Firestore so the partner can see the photo too.
-      if (asset.base64.length > 700000) {
-        Alert.alert('Photo Too Large', 'Choose a smaller photo or crop it more.');
-      } else {
-        const mime = asset.mimeType || 'image/jpeg';
-        setPhotoUrl(`data:${mime};base64,${asset.base64}`);
+    // The phone gallery and permission dialogs send the app to the background.
+    // Pause the app lock so the fingerprint screen does not cover the picker.
+    pauseAppLock();
+    try {
+      const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permissionResult.granted) {
+        Alert.alert('Permission Required', 'Please allow access to your photo gallery.');
+        return;
       }
-    } else if (asset?.uri) {
-      setPhotoUrl(asset.uri);
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        quality: 0.3,
+        base64: true,
+      });
+
+      const asset = !result.canceled ? result.assets[0] : null;
+      if (asset?.base64) {
+        // Store a small copy in Firestore so the partner can see the photo too.
+        if (asset.base64.length > 700000) {
+          Alert.alert('Photo Too Large', 'Choose a smaller photo or crop it more.');
+        } else {
+          const mime = asset.mimeType || 'image/jpeg';
+          setPhotoUrl(`data:${mime};base64,${asset.base64}`);
+        }
+      } else if (asset?.uri) {
+        setPhotoUrl(asset.uri);
+      }
+    } catch (e: any) {
+      Alert.alert('Photo Error', e?.message || 'Could not open the gallery.');
+    } finally {
+      resumeAppLock();
     }
   };
 
