@@ -266,7 +266,11 @@ export default function ChatScreen({
                     fontWeight: '600',
                   }}
                 >
-                  {formatTime(item.createdAt)}
+                  {isMe
+                    ? item.readAt
+                      ? `Seen ${formatTime(item.readAt)}`
+                      : `Sent ${formatTime(item.createdAt)}`
+                    : formatTime(item.createdAt)}
                 </Text>
               )}
             </View>
