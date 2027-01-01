@@ -24,6 +24,7 @@ import {
 import { Send, Phone, Video, Smile, Play } from 'lucide-react-native';
 import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import { File, Paths } from 'expo-file-system';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { db } from '../lib/firebase';
 import { useTheme } from '../context/ThemeContext';
 import { logActivity } from '../lib/activity';
@@ -72,6 +73,7 @@ export default function ChatScreen({
   userId: string;
 }) {
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
 
   // Chat State
   const [messages, setMessages] = useState<any[]>([]);
@@ -174,9 +176,9 @@ export default function ChatScreen({
 
   return (
     <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      behavior="padding"
       style={[styles.container, { backgroundColor: colors.background }]}
-      keyboardVerticalOffset={90}
+      keyboardVerticalOffset={insets.top}
     >
       {/* Top Header Bar with Call Triggers */}
       <View

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, AppState } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, AppState, Keyboard } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { Home, MessageCircle, Music, Calendar, PenTool, Settings } from 'lucide-react-native';
 import { onAuthStateChanged, signOut } from '@firebase/auth';
@@ -41,6 +41,17 @@ function MainApp() {
   const [locked, setLocked] = useState(false);
   const [lockReady, setLockReady] = useState(false);
   const [tabUnread, setTabUnread] = useState<Record<string, number>>({});
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+
+  // Hide the header and tab bar while the keyboard is open so the chat input has room.
+  useEffect(() => {
+    const showSub = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true));
+    const hideSub = Keyboard.addListener('keyboardDidHide', () => setKeyboardVisible(false));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
 
   // Read the phone's app lock on start. If it is on, show the lock screen first.
   useEffect(() => {
@@ -334,12 +345,14 @@ function MainApp() {
     >
       <StatusBar style="auto" />
 
-      <View style={[styles.header, { backgroundColor: colors.background, borderColor: colors.border }]}>
-        <TouchableOpacity onPress={() => setActiveTab('home')} style={styles.brandBox}>
-          <Text style={[styles.appName, { color: colors.headerText }]}>Mpenzi-Wangu</Text>
-          <Text style={[styles.coupleTag, { color: colors.subText }]}>Couple code: {session.coupleId}</Text>
-        </TouchableOpacity>
-      </View>
+      {!keyboardVisible && (
+        <View style={[styles.header, { backgroundColor: colors.background, borderColor: colors.border }]}>
+          <TouchableOpacity onPress={() => setActiveTab('home')} style={styles.brandBox}>
+            <Text style={[styles.appName, { color: colors.headerText }]}>Mpenzi-Wangu</Text>
+            <Text style={[styles.coupleTag, { color: colors.subText }]}>Couple code: {session.coupleId}</Text>
+          </TouchableOpacity>
+        </View>
+      )}
 
       <View style={{ flex: 1 }}>
         <View style={[{ flex: 1 }, activeTab !== 'home' && { display: 'none' }] }>
@@ -354,6 +367,7 @@ function MainApp() {
         )}
       </View>
 
+      {!keyboardVisible && (
       <View
         style={[
           styles.tabBar,
@@ -380,6 +394,7 @@ function MainApp() {
           );
         })}
       </View>
+      )}
 
       <CallOverlay
         coupleId={session.coupleId}
