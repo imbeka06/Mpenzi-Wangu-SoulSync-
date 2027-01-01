@@ -18,6 +18,8 @@ import {
   orderBy,
   onSnapshot,
   serverTimestamp,
+  doc,
+  updateDoc,
 } from 'firebase/firestore';
 import { Send, Phone, Video, Smile, Play } from 'lucide-react-native';
 import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
@@ -126,6 +128,18 @@ export default function ChatScreen({
     return () => unsubscribe();
   }, [coupleId]);
 
+  // Mark the partner's messages as read while this chat is open.
+  useEffect(() => {
+    if (!userId) return;
+    messages.forEach((m) => {
+      if (m.senderId && m.senderId !== userId && !m.readAt) {
+        updateDoc(doc(db, 'couples', coupleId, 'messages', m.id), {
+          readAt: serverTimestamp(),
+        }).catch(() => {});
+      }
+    });
+  }, [messages, userId, coupleId]);
+
   // Send Message Handler
   const sendMessage = async () => {
     if (!inputText.trim()) return;
@@ -137,6 +151,7 @@ export default function ChatScreen({
         text: messageText,
         senderId: userId,
         createdAt: serverTimestamp(),
+        readAt: null,
       });
     } catch (e) {
       console.log('Error sending message:', e);
