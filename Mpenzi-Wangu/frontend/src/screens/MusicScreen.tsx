@@ -41,6 +41,7 @@ import { File } from 'expo-file-system';
 import { doc, onSnapshot, setDoc, collection, addDoc, query, orderBy, serverTimestamp, deleteDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useTheme } from '../context/ThemeContext';
+import { logActivity } from '../lib/activity';
 
 // Short low bit rate voice jingles stored in chat messages.
 const JINGLE_MAX_B64 = 800000;
@@ -253,6 +254,14 @@ export default function MusicScreen({
         { merge: true }
       );
 
+      logActivity({
+        coupleId,
+        actorId: userId,
+        type: 'music',
+        title: 'New Song of the Day 🌟',
+        body: `${songTitle} — ${dedicationNote || 'With love'}`,
+      });
+
       Alert.alert(
         'Song of the Day Set! 🌟',
         'Your partner will see this scrolling on their Home Screen marquee banner!'
@@ -310,6 +319,14 @@ export default function MusicScreen({
         trackId,
         addedBy: userId,
         createdAt: new Date().toISOString(),
+      });
+
+      logActivity({
+        coupleId,
+        actorId: userId,
+        type: 'music',
+        title: 'New song on the Wall 🎵',
+        body: wallSongTitle,
       });
 
       Alert.alert('Song Saved! 📜', `Added to your ${wallTab.toUpperCase()} Dedicated Wall!`);
@@ -384,6 +401,14 @@ export default function MusicScreen({
         audioDur: jingleAudio?.dur || 0,
         createdAt: serverTimestamp(),
         type: 'voiceNote',
+      });
+
+      logActivity({
+        coupleId,
+        actorId: userId,
+        type: 'chat',
+        title: 'New voice jingle 🎙️',
+        body: jingleNote || 'A voice note is waiting in Talk',
       });
 
       Alert.alert(
