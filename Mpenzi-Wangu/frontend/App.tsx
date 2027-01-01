@@ -134,7 +134,7 @@ function MainApp() {
           const data: any = d.data();
           if (!data.actorId || data.actorId === session.userId) return;
           if ((data.readBy || []).includes(session.userId)) return;
-          const target = activityTarget[data.type] || 'home';
+          const target = activityTarget[data.type as keyof typeof activityTarget] || 'home';
           counts[target] = (counts[target] || 0) + 1;
         });
         setTabUnread(counts);
