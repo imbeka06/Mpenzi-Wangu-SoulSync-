@@ -72,6 +72,8 @@ service cloud.firestore {
 
       // ---- shared space data: both partners -----------------------------
       match /messages/{docId} { allow read, write: if isMember(coupleId); }
+      // In-app notifications (card list): both partners read, members write.
+      match /notifications/{docId} { allow read, write: if isMember(coupleId); }
       match /gallery/{docId} { allow read, write: if isMember(coupleId); }
       match /musicRoom/{docId} { allow read, write: if isMember(coupleId); }
       match /musicWall/{docId} { allow read, write: if isMember(coupleId); }
