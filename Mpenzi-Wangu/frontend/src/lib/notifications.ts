@@ -17,6 +17,7 @@ try {
 } catch {}
 
 const CHANNEL_ID = 'calls';
+const MESSAGE_CHANNEL_ID = 'messages';
 let handlerSet = false;
 
 const projectId = () =>
@@ -29,6 +30,14 @@ const ensureChannel = async () => {
       name: 'Incoming calls',
       importance: Notifications.AndroidImportance?.MAX ?? 5,
       vibrationPattern: [0, 500, 250, 500],
+      lightColor: '#FF6B8B',
+      sound: 'default',
+    });
+    // Chat, notes, music, gallery and Mwezi alerts ring and show on the lock screen.
+    await Notifications.setNotificationChannelAsync(MESSAGE_CHANNEL_ID, {
+      name: 'Messages and updates',
+      importance: Notifications.AndroidImportance?.HIGH ?? 4,
+      vibrationPattern: [0, 250, 200, 250],
       lightColor: '#FF6B8B',
       sound: 'default',
     });
@@ -122,5 +131,80 @@ export async function sendIncomingCallPush(params: {
     });
   } catch {
     // A failed push must not stop the call from ringing inside Firestore.
+  }
+}
+
+// Save the phone's notification on/off choice so the partner's phone knows
+// whether to send a push here.
+export async function setPushNotifyEnabled(
+  userId: string,
+  coupleId: string,
+  enabled: boolean
+) {
+  if (!userId || !coupleId) return;
+  try {
+    await setDoc(
+      doc(db, 'couples', coupleId, 'pushTokens', userId),
+      { notifyEnabled: enabled, updatedAt: new Date().toISOString() },
+      { merge: true }
+    );
+  } catch {}
+}
+
+// Send one push to the partner's phone. It rings and shows on the lock screen
+// when the app is closed, and shows a banner when the app is open.
+export async function sendPartnerPush(params: {
+  coupleId: string;
+  fromUserId: string;
+  title: string;
+  body: string;
+  data?: Record<string, any>;
+}) {
+  try {
+    const { coupleId, fromUserId } = params;
+    if (!coupleId || !fromUserId) return;
+    const coupleSnap = await getDoc(doc(db, 'couples', coupleId));
+    if (!coupleSnap.exists()) return;
+    const members: string[] = coupleSnap.data().members || [];
+    const partnerId = members.find((m) => m !== fromUserId);
+    if (!partnerId) return;
+    const tokenSnap = await getDoc(doc(db, 'couples', coupleId, 'pushTokens', partnerId));
+    if (!tokenSnap.exists()) return;
+    const tokenData = tokenSnap.data();
+    const token = tokenData.token || '';
+    const allowed = tokenData.notifyEnabled !== false;
+    if (!token || !allowed) return;
+    await fetch('https://exp.host/--/api/v2/push/send', {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        to: token,
+        title: params.title,
+        body: params.body,
+        sound: 'default',
+        priority: 'high',
+        channelId: MESSAGE_CHANNEL_ID,
+        data: params.data || {},
+      }),
+    });
+  } catch {
+    // Push is optional. The in-app card still shows.
+  }
+}
+
+// Run a callback when the user taps a phone notification.
+export function onNotificationTap(cb: (data: any) => void) {
+  if (!Notifications) return () => {};
+  try {
+    const sub = Notifications.addNotificationResponseReceivedListener((res: any) => {
+      cb(res?.notification?.request?.content?.data || {});
+    });
+    return () => {
+      try {
+        sub.remove();
+      } catch {}
+    };
+  } catch {
+    return () => {};
   }
 }
