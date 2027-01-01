@@ -10,7 +10,7 @@ import {
   Alert,
   ActivityIndicator,
 } from 'react-native';
-import { Camera, Save, Check, LogOut, Users, UserMinus, EyeOff, User, Lock, Fingerprint } from 'lucide-react-native';
+import { Camera, Save, Check, LogOut, Users, UserMinus, EyeOff, User, Lock, Fingerprint, Bell } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { doc, getDoc, setDoc, updateDoc, onSnapshot } from 'firebase/firestore';
 import { db } from '../lib/firebase';
@@ -21,6 +21,8 @@ import PasswordInput from '../components/PasswordInput';
 import { DEV_SPACES, DevPersona, openDevPersona } from '../lib/devSpaces';
 import { LockMode, getLockConfig, isBiometricAvailable, setLockOff, setBiometricLock, setPasswordLock } from '../lib/appLock';
 import { pauseAppLock, resumeAppLock } from '../lib/lockPause';
+import { getNotifyEnabled, setNotifyEnabled } from '../lib/notifyPref';
+import { setPushNotifyEnabled } from '../lib/notifications';
 
 export default function SettingsScreen({
   userId,
@@ -58,6 +60,7 @@ export default function SettingsScreen({
   const [lockPassword, setLockPassword] = useState('');
   const [lockConfirm, setLockConfirm] = useState('');
   const [lockBusy, setLockBusy] = useState(false);
+  const [notifyOn, setNotifyOn] = useState(true);
 
   const themeOptions: { key: ThemeKey; name: string; color: string; darkText?: boolean }[] = [
     { key: 'system', name: 'System Default 📱', color: '#E5E7EB', darkText: true },
@@ -146,6 +149,19 @@ export default function SettingsScreen({
       .then(setBioAvailable)
       .catch(() => {});
   }, []);
+
+  // Load the phone notification switch.
+  useEffect(() => {
+    getNotifyEnabled()
+      .then(setNotifyOn)
+      .catch(() => {});
+  }, []);
+
+  const handleNotifyToggle = async (next: boolean) => {
+    setNotifyOn(next);
+    await setNotifyEnabled(next);
+    await setPushNotifyEnabled(userId, coupleId, next);
+  };
 
   const handleLockOff = async () => {
     setLockBusy(true);
@@ -693,6 +709,42 @@ export default function SettingsScreen({
             </TouchableOpacity>
           </View>
         )}
+      </View>
+
+      {/* Phone notifications on/off */}
+      <View style={[styles.card, { backgroundColor: colors.cardBg, borderColor: colors.border, alignItems: 'stretch' }]}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <Bell color={colors.primary} size={18} />
+          <Text style={{ color: colors.inputText, fontWeight: '800', fontSize: 15 }}>Phone Notifications</Text>
+        </View>
+        <Text style={[styles.themeHint, { color: colors.subText, marginTop: 8 }]}>
+          When on, your phone shows messages, notes, music, gallery and Mwezi updates even when the app is closed.
+        </Text>
+        <Text style={[styles.themeHint, { color: colors.subText }]}>
+          {notifyOn ? 'Current: On — phone can notify you' : 'Current: Off — no phone notifications'}
+        </Text>
+        <View style={styles.iconRow}>
+          <TouchableOpacity
+            style={[
+              styles.iconBtn,
+              { borderColor: notifyOn ? colors.primary : colors.border, backgroundColor: colors.background },
+            ]}
+            onPress={() => handleNotifyToggle(true)}
+          >
+            <Text style={{ color: colors.inputText, fontWeight: '800', fontSize: 12 }}>On</Text>
+            {notifyOn && <Check color={colors.primary} size={15} />}
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[
+              styles.iconBtn,
+              { borderColor: !notifyOn ? colors.primary : colors.border, backgroundColor: colors.background },
+            ]}
+            onPress={() => handleNotifyToggle(false)}
+          >
+            <Text style={{ color: colors.inputText, fontWeight: '800', fontSize: 12 }}>Off</Text>
+            {!notifyOn && <Check color={colors.primary} size={15} />}
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* Disguised app icon */}
