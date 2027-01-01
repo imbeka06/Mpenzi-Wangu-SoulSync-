@@ -34,6 +34,7 @@ import {
   Trash2,
 } from 'lucide-react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { logActivity } from '../lib/activity';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import {
@@ -880,6 +881,14 @@ export default function CycleScreen({
           shared: true,
           sharedId: ref.id,
           updatedAt: new Date().toISOString(),
+        });
+        logActivity({
+          coupleId,
+          actorId: userId,
+          type: 'mwezi',
+          title: 'Mwezi note shared 💗',
+          body: note.text,
+          targetId: ref.id,
         });
       }
     } catch (e: any) {
