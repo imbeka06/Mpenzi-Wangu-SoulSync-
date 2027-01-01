@@ -916,6 +916,13 @@ export default function CycleScreen({
         text,
         createdAt: serverTimestamp(),
       });
+      logActivity({
+        coupleId,
+        actorId: userId,
+        type: 'chat',
+        title: 'New Mwezi help message 💗',
+        body: text,
+      });
       Alert.alert(
         lang === 'sw' ? 'Imetumwa' : 'Sent',
         lang === 'sw' ? 'Ujumbe umetumwa kwenye Talk.' : 'Your message was sent to Talk.'
