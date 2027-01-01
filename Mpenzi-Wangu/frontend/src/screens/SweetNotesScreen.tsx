@@ -37,6 +37,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useTheme } from '../context/ThemeContext';
+import { logActivity } from '../lib/activity';
 
 export default function SweetNotesScreen({
   coupleId = '',
@@ -121,6 +122,16 @@ export default function SweetNotesScreen({
         await updateDoc(doc(db, 'couples', coupleId, 'sweetNotes', editingDraftId), noteData);
       } else {
         await addDoc(collection(db, 'couples', coupleId, 'sweetNotes'), noteData);
+      }
+
+      if (!isDraft) {
+        logActivity({
+          coupleId,
+          actorId: userId,
+          type: 'sweetNotes',
+          title: 'New Sweet Note 💌',
+          body: noteTitle,
+        });
       }
 
       Alert.alert(
