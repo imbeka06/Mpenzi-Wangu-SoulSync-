@@ -35,6 +35,7 @@ import {
 import { db } from '../lib/firebase';
 import { useTheme } from '../context/ThemeContext';
 import { pauseAppLock, resumeAppLock } from '../lib/lockPause';
+import { logActivity } from '../lib/activity';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -157,6 +158,14 @@ export default function GalleryScreen({
         createdAt: new Date().toISOString(),
       });
 
+      logActivity({
+        coupleId,
+        actorId: userId,
+        type: 'gallery',
+        title: 'New memory in Gallery 📸',
+        body: photoTitle.trim(),
+      });
+
       Alert.alert('Memory Saved! 📸', 'Added to your private Couple Gallery!');
       setPhotoUrl('');
       setPhotoTitle('');
@@ -200,6 +209,14 @@ export default function GalleryScreen({
         authorId: userId,
         createdAt: new Date().toISOString(),
       });
+      logActivity({
+        coupleId,
+        actorId: userId,
+        type: 'gallery',
+        title: 'New collage in Gallery 🎨',
+        body: 'A collage made with love 💕',
+      });
+
       Alert.alert('Collage Saved! 🎨', 'Your collage is now in the Couple Gallery.');
       setSelectedForCollage([]);
       setActiveTab('grid');
