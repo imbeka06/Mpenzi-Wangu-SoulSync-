@@ -460,14 +460,18 @@ export default function GalleryScreen({
                   <Image source={{ uri: selectedDetailPhoto.imageUrl }} style={styles.fullDetailImage} />
                 )}
                 <View style={styles.detailMetaBox}>
-                  <Text style={styles.detailTitle}>{selectedDetailPhoto.title}</Text>
+                  <Text style={[styles.detailTitle, { color: colors.headerText }]}>
+                    {selectedDetailPhoto.title}
+                  </Text>
                   <View style={styles.dateRow}>
-                    <Calendar color="#A0AEC0" size={14} />
-                    <Text style={styles.detailDate}>
+                    <Calendar color={colors.subText} size={14} />
+                    <Text style={[styles.detailDate, { color: colors.subText }]}>
                       {new Date(selectedDetailPhoto.createdAt).toLocaleDateString()}
                     </Text>
                   </View>
-                  <Text style={styles.detailNote}>"{selectedDetailPhoto.note}"</Text>
+                  <Text style={[styles.detailNote, { color: colors.inputText }]}>
+                    "{selectedDetailPhoto.note}"
+                  </Text>
                 </View>
               </>
             )}
