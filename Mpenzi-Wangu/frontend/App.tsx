@@ -16,14 +16,17 @@ import MusicScreen from './src/screens/MusicScreen';
 import SosScreen from './src/screens/SosScreen';
 import SweetNotesScreen from './src/screens/SweetNotesScreen';
 import GalleryScreen from './src/screens/GalleryScreen';
+import NotificationsScreen from './src/screens/NotificationsScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
 import CallOverlay, { ActiveCallInfo } from './src/components/CallOverlay';
 import LockScreen from './src/components/LockScreen';
 import { getLockConfig, LockConfig } from './src/lib/appLock';
 import { isAppLockPaused } from './src/lib/lockPause';
-import { registerPushToken, setupNotifications } from './src/lib/notifications';
+import { registerPushToken, setupNotifications, onNotificationTap, setPushNotifyEnabled } from './src/lib/notifications';
+import { getNotifyEnabled } from './src/lib/notifyPref';
+import { activityTarget } from './src/lib/activity';
 
-type Tab = 'home' | 'chat' | 'cycle' | 'sweetNotes' | 'gallery' | 'music' | 'sos' | 'settings';
+type Tab = 'home' | 'chat' | 'cycle' | 'sweetNotes' | 'gallery' | 'music' | 'sos' | 'settings' | 'notifications';
 
 function MainApp() {
   const { colors } = useTheme();
@@ -106,7 +109,19 @@ function MainApp() {
     if (!session) return;
     setupNotifications();
     registerPushToken(session.userId, session.coupleId).catch(() => {});
+    getNotifyEnabled()
+      .then((on) => setPushNotifyEnabled(session.userId, session.coupleId, on))
+      .catch(() => {});
   }, [session?.userId, session?.coupleId]);
+
+  // Open the right screen when the user taps a phone notification.
+  useEffect(() => {
+    const unsub = onNotificationTap((data) => {
+      const target = activityTarget[data?.type as keyof typeof activityTarget];
+      if (target) setActiveTab(target as Tab);
+    });
+    return unsub;
+  }, []);
 
   // Watch the call document so the partner's phone shows the incoming call card.
   useEffect(() => {
@@ -200,7 +215,21 @@ function MainApp() {
   const renderScreen = () => {
     switch (activeTab) {
       case 'home':
-        return <HomeScreen coupleId={session.coupleId} onNavigate={(screen: any) => setActiveTab(screen)} />;
+        return (
+          <HomeScreen
+            coupleId={session.coupleId}
+            userId={session.userId}
+            onNavigate={(screen: any) => setActiveTab(screen)}
+          />
+        );
+      case 'notifications':
+        return (
+          <NotificationsScreen
+            coupleId={session.coupleId}
+            userId={session.userId}
+            onNavigate={(screen: any) => setActiveTab(screen)}
+          />
+        );
       case 'chat':
         return <ChatScreen coupleId={session.coupleId} userId={session.userId} />;
       case 'cycle':
@@ -245,7 +274,13 @@ function MainApp() {
           />
         );
       default:
-        return <HomeScreen coupleId={session.coupleId} onNavigate={(screen: any) => setActiveTab(screen)} />;
+        return (
+          <HomeScreen
+            coupleId={session.coupleId}
+            userId={session.userId}
+            onNavigate={(screen: any) => setActiveTab(screen)}
+          />
+        );
     }
   };
 
@@ -278,7 +313,11 @@ function MainApp() {
 
       <View style={{ flex: 1 }}>
         <View style={[{ flex: 1 }, activeTab !== 'home' && { display: 'none' }] }>
-          <HomeScreen coupleId={session.coupleId} onNavigate={(screen: any) => setActiveTab(screen)} />
+          <HomeScreen
+            coupleId={session.coupleId}
+            userId={session.userId}
+            onNavigate={(screen: any) => setActiveTab(screen)}
+          />
         </View>
         {activeTab !== 'home' && (
           <View style={{ flex: 1 }}>{renderScreen()}</View>
