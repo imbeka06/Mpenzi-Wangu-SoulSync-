@@ -20,12 +20,14 @@ import {
   Play,
   Pause,
   ExternalLink,
+  Bell,
 } from 'lucide-react-native';
 import YoutubePlayer from 'react-native-youtube-iframe';
 import { WebView } from 'react-native-webview';
-import { doc, onSnapshot } from 'firebase/firestore';
+import { doc, onSnapshot, collection, query, orderBy, limit } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useTheme } from '../context/ThemeContext';
+import { activityTarget, ActivityType, markActivityRead } from '../lib/activity';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -48,15 +50,18 @@ const spotifyTrackIdOf = (url: string) => {
 
 export default function HomeScreen({
   coupleId = '',
+  userId = '',
   onNavigate,
 }: {
   coupleId?: string;
+  userId?: string;
   onNavigate: (screen: string) => void;
 }) {
   const { colors } = useTheme();
 
   const [songOfTheDay, setSongOfTheDay] = useState<SongOfDay | null>(null);
   const [playing, setPlaying] = useState(false);
+  const [activity, setActivity] = useState<any[]>([]);
 
   const scrollX = useRef(new Animated.Value(SCREEN_WIDTH)).current;
 
@@ -75,6 +80,24 @@ export default function HomeScreen({
     });
 
     return () => unsubscribe();
+  }, [coupleId]);
+
+  // Private updates from the partner: chat, music, Mwezi, notes and gallery.
+  useEffect(() => {
+    if (!coupleId) return;
+    const q = query(
+      collection(db, 'couples', coupleId, 'notifications'),
+      orderBy('createdAt', 'desc'),
+      limit(30)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        setActivity(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      },
+      () => {}
+    );
+    return () => unsub();
   }, [coupleId]);
 
   // A new song starts paused.
@@ -108,6 +131,10 @@ export default function HomeScreen({
   const marqueeText = songOfTheDay
     ? `🎵 Song of the Day: "${songOfTheDay.title}" — "${songOfTheDay.dedication}" 💕   ${canPlay ? 'Tap to play' : 'Set it up in Music'}   `
     : `🎵 Set your Song of the Day in Music 💕   Tap to open Music   `;
+
+  const partnerActivity = activity.filter((a) => a.actorId && a.actorId !== userId);
+  const recentActivity = partnerActivity.slice(0, 3);
+  const unreadCount = partnerActivity.filter((a) => !(a.readBy || []).includes(userId)).length;
 
   const handleBannerPress = () => {
     if (canPlay) {
@@ -196,6 +223,65 @@ export default function HomeScreen({
         </View>
       )}
 
+      {/* Notifications card: tap a row to open the new thing */}
+      {!!userId && (
+        <TouchableOpacity
+          style={[styles.notifCard, { backgroundColor: colors.cardBg, borderColor: colors.border }]}
+          onPress={() => onNavigate('notifications')}
+          activeOpacity={0.85}
+        >
+          <View style={styles.notifHeaderRow}>
+            <Bell color={colors.primary} size={18} />
+            <Text style={[styles.notifTitle, { color: colors.inputText }]}>Notifications</Text>
+            {unreadCount > 0 && (
+              <View style={[styles.notifBadge, { backgroundColor: colors.primary }]}>
+                <Text style={styles.notifBadgeText}>{unreadCount}</Text>
+              </View>
+            )}
+            <Text style={[styles.notifSeeAll, { color: colors.primary }]}>See all</Text>
+          </View>
+          {recentActivity.length === 0 ? (
+            <Text style={[styles.notifEmpty, { color: colors.subText }]}>No new updates yet.</Text>
+          ) : (
+            recentActivity.map((item, idx) => (
+              <TouchableOpacity
+                key={item.id}
+                style={[
+                  styles.notifRow,
+                  idx > 0 && { borderTopWidth: 1, borderColor: colors.border },
+                ]}
+                onPress={() => {
+                  markActivityRead(coupleId, item.id, userId).catch(() => {});
+                  onNavigate(activityTarget[item.type as ActivityType] || 'home');
+                }}
+              >
+                <View
+                  style={[
+                    styles.notifDot,
+                    {
+                      backgroundColor: (item.readBy || []).includes(userId)
+                        ? 'transparent'
+                        : colors.primary,
+                    },
+                  ]}
+                />
+                <View style={{ flex: 1 }}>
+                  <Text
+                    numberOfLines={1}
+                    style={{ color: colors.inputText, fontWeight: '700', fontSize: 12 }}
+                  >
+                    {item.title}
+                  </Text>
+                  <Text numberOfLines={1} style={{ color: colors.subText, fontSize: 11 }}>
+                    {item.body}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            ))
+          )}
+        </TouchableOpacity>
+      )}
+
       <View style={styles.grid}>
         {actions.map(({ screen, label, desc, Icon, color }) => (
           <TouchableOpacity
@@ -259,6 +345,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
   },
   playerCloseText: { fontSize: 11, fontWeight: '800' },
+  notifCard: { borderRadius: 16, borderWidth: 1, padding: 14, marginBottom: 14 },
+  notifHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  notifTitle: { fontSize: 14, fontWeight: '800', flex: 1 },
+  notifBadge: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 10 },
+  notifBadgeText: { color: '#FFF', fontSize: 10, fontWeight: '800' },
+  notifSeeAll: { fontSize: 11, fontWeight: '800' },
+  notifEmpty: { fontSize: 12, marginTop: 8 },
+  notifRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8, marginTop: 4 },
+  notifDot: { width: 8, height: 8, borderRadius: 4 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   card: { width: '48%', padding: 14, borderRadius: 16, borderWidth: 1, gap: 4 },
   cardTitle: { fontSize: 14, fontWeight: '700', marginTop: 2 },
