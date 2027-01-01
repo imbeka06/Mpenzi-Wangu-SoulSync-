@@ -17,6 +17,7 @@ import {
   ActivityType,
   markActivityRead,
   markAllActivityRead,
+  deleteActivity,
 } from '../lib/activity';
 
 const timeAgo = (iso: string): string => {
@@ -100,6 +101,16 @@ export default function NotificationsScreen({
             <Text style={styles.markAllText}>Mark all as read</Text>
           </TouchableOpacity>
         )}
+        {list.length > 0 && (
+          <TouchableOpacity
+            style={styles.clearBtn}
+            onPress={async () => {
+              for (const item of list) await deleteActivity(coupleId, item.id);
+            }}
+          >
+            <Text style={[styles.clearText, { color: colors.subText }]}>Clear all</Text>
+          </TouchableOpacity>
+        )}
       </View>
 
       {list.length === 0 ? (
@@ -165,6 +176,8 @@ const styles = StyleSheet.create({
     marginTop: 12,
   },
   markAllText: { color: '#FFF', fontWeight: '800', fontSize: 12 },
+  clearBtn: { paddingVertical: 8, paddingHorizontal: 10, marginTop: 4 },
+  clearText: { fontSize: 11, fontWeight: '700' },
   emptyBox: { borderRadius: 20, borderWidth: 1, padding: 28, alignItems: 'center', gap: 10 },
   emptyText: { fontSize: 13, textAlign: 'center' },
   row: {
