@@ -3,7 +3,7 @@ import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, AppState }
 import { StatusBar } from 'expo-status-bar';
 import { Home, MessageCircle, Music, Calendar, PenTool, Settings } from 'lucide-react-native';
 import { onAuthStateChanged, signOut } from '@firebase/auth';
-import { doc, getDoc, onSnapshot } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot, collection, query, orderBy, limit } from 'firebase/firestore';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { auth, db } from './src/lib/firebase';
@@ -40,6 +40,7 @@ function MainApp() {
   const [lockConfig, setLockConfig] = useState<LockConfig>({ mode: 'off', passwordHash: '', salt: '' });
   const [locked, setLocked] = useState(false);
   const [lockReady, setLockReady] = useState(false);
+  const [tabUnread, setTabUnread] = useState<Record<string, number>>({});
 
   // Read the phone's app lock on start. If it is on, show the lock screen first.
   useEffect(() => {
@@ -113,6 +114,35 @@ function MainApp() {
       .then((on) => setPushNotifyEnabled(session.userId, session.coupleId, on))
       .catch(() => {});
   }, [session?.userId, session?.coupleId]);
+
+  // Count unread partner updates per tab for a small dot on the tab bar.
+  useEffect(() => {
+    if (!session) {
+      setTabUnread({});
+      return;
+    }
+    const q = query(
+      collection(db, 'couples', session.coupleId, 'notifications'),
+      orderBy('createdAt', 'desc'),
+      limit(50)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const counts: Record<string, number> = {};
+        snap.docs.forEach((d) => {
+          const data: any = d.data();
+          if (!data.actorId || data.actorId === session.userId) return;
+          if ((data.readBy || []).includes(session.userId)) return;
+          const target = activityTarget[data.type] || 'home';
+          counts[target] = (counts[target] || 0) + 1;
+        });
+        setTabUnread(counts);
+      },
+      () => {}
+    );
+    return unsub;
+  }, [session?.coupleId, session?.userId]);
 
   // Open the right screen when the user taps a phone notification.
   useEffect(() => {
@@ -340,6 +370,9 @@ function MainApp() {
           return (
             <TouchableOpacity key={key} style={styles.tabItem} onPress={() => setActiveTab(key)}>
               <Icon color={tint} size={22} />
+              {!!tabUnread[key] && (
+                <View style={[styles.tabDot, { backgroundColor: colors.primary }]} />
+              )}
               <Text style={[styles.tabLabel, { color: tint, fontWeight: active ? '800' : '600' }]}>
                 {label}
               </Text>
@@ -396,4 +429,12 @@ const styles = StyleSheet.create({
   },
   tabItem: { alignItems: 'center', flex: 1, paddingVertical: 2 },
   tabLabel: { fontSize: 10, marginTop: 2 },
+  tabDot: {
+    position: 'absolute',
+    top: 0,
+    right: '32%',
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
 });
