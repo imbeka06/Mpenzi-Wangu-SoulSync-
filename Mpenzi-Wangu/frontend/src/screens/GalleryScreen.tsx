@@ -21,6 +21,7 @@ import {
   Sparkles,
   Check,
   Trash2,
+  Layers,
 } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
 import {
@@ -37,8 +38,6 @@ import { useTheme } from '../context/ThemeContext';
 import { pauseAppLock, resumeAppLock } from '../lib/lockPause';
 import { logActivity } from '../lib/activity';
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
-
 export default function GalleryScreen({
   coupleId = '',
   userId = '',
@@ -48,8 +47,8 @@ export default function GalleryScreen({
 }) {
   const { colors } = useTheme();
 
-  // Active Tab: 'grid' (Gallery) | 'collage' (Collage Maker)
-  const [activeTab, setActiveTab] = useState<'grid' | 'collage'>('grid');
+  // Active Tab: 'grid' (Gallery) | 'collages' (Collages Gallery) | 'collage' (Collage Maker)
+  const [activeTab, setActiveTab] = useState<'grid' | 'collages' | 'collage'>('grid');
 
   // Firestore Photos Array
   const [photos, setPhotos] = useState<any[]>([]);
@@ -64,10 +63,31 @@ export default function GalleryScreen({
   const [photoTitle, setPhotoTitle] = useState('');
   const [photoNote, setPhotoNote] = useState('');
 
-  // Collage Maker Selected Images Array
+  // Collage Maker: selected photo ids and collage title/note
   const [selectedForCollage, setSelectedForCollage] = useState<string[]>([]);
+  const [collageTitle, setCollageTitle] = useState('');
+  const [collageNote, setCollageNote] = useState('');
+
   const pendingIds = new Set(pendingPhotos.map((p) => p.id));
   const galleryPhotos = [...pendingPhotos, ...photos.filter((p) => !pendingIds.has(p.id))];
+
+  // A saved collage keeps ids of the gallery photos, not copies of the images.
+  // This keeps each Firestore document small (under the 1 MB limit).
+  const isCollage = (item: any) =>
+    !!(item?.collagePhotoIds?.length || item?.imageUrls?.length);
+
+  const collageImages = (item: any): string[] => {
+    if (item?.collagePhotoIds?.length) {
+      return item.collagePhotoIds
+        .map((id: string) => photos.find((p) => p.id === id)?.imageUrl)
+        .filter(Boolean)
+        .slice(0, 4);
+    }
+    return (item?.imageUrls || []).slice(0, 4);
+  };
+
+  const singlePhotos = galleryPhotos.filter((p) => !isCollage(p));
+  const collages = galleryPhotos.filter((p) => isCollage(p));
 
   // Real-time Firestore Listener for Gallery Photos
   useEffect(() => {
@@ -179,7 +199,7 @@ export default function GalleryScreen({
 
   const handleDeletePhoto = (item: any) => {
     if (!userId || item.authorId !== userId) return;
-    const kind = item.imageUrls?.length ? 'collage' : 'photo';
+    const kind = isCollage(item) ? 'collage' : 'photo';
     Alert.alert('Delete memory?', `Delete this ${kind} "${item.title}"? This cannot be undone.`, [
       { text: 'Cancel', style: 'cancel' },
       {
@@ -189,7 +209,9 @@ export default function GalleryScreen({
           try {
             await deleteDoc(doc(db, 'couples', coupleId, 'gallery', item.id));
             setSelectedDetailPhoto((cur: any) => (cur && cur.id === item.id ? null : cur));
-            setSelectedForCollage((cur) => cur.filter((u) => !(item.imageUrls || [item.imageUrl]).includes(u)));
+            setSelectedForCollage((cur) =>
+              cur.filter((u) => !(item.collagePhotoIds || item.imageUrls || []).includes(u))
+            );
           } catch (e: any) {
             Alert.alert('Delete Error', e?.message || 'Could not delete this memory.');
           }
@@ -199,13 +221,17 @@ export default function GalleryScreen({
   };
 
   const saveCollageToGallery = async () => {
-    if (selectedForCollage.length < 2) return;
+    if (selectedForCollage.length < 2) {
+      Alert.alert('Pick Photos', 'Select 2 to 4 photos first.');
+      return;
+    }
+    const title = collageTitle.trim() || 'Our Collage';
+    const note = collageNote.trim() || 'A collage made with love 💕';
     try {
       await addDoc(collection(db, 'couples', coupleId, 'gallery'), {
-        imageUrls: selectedForCollage.slice(0, 4),
-        imageUrl: selectedForCollage[0],
-        title: 'Our Collage',
-        note: 'A collage made with love 💕',
+        collagePhotoIds: selectedForCollage.slice(0, 4),
+        title,
+        note,
         authorId: userId,
         createdAt: new Date().toISOString(),
       });
@@ -214,28 +240,41 @@ export default function GalleryScreen({
         actorId: userId,
         type: 'gallery',
         title: 'New collage in Gallery 🎨',
-        body: 'A collage made with love 💕',
+        body: title,
       });
 
-      Alert.alert('Collage Saved! 🎨', 'Your collage is now in the Couple Gallery.');
+      Alert.alert('Collage Saved! 🎨', 'Your collage is now in the Collages tab.');
       setSelectedForCollage([]);
-      setActiveTab('grid');
+      setCollageTitle('');
+      setCollageNote('');
+      setActiveTab('collages');
     } catch (e: any) {
-      Alert.alert('Error', e.message);
+      Alert.alert('Error', e?.message || 'Could not save this collage.');
     }
   };
 
   // Toggle Image Selection for Collage
-  const toggleCollageSelection = (url: string) => {
-    if (selectedForCollage.includes(url)) {
-      setSelectedForCollage(selectedForCollage.filter((u) => u !== url));
+  const toggleCollageSelection = (id: string) => {
+    if (selectedForCollage.includes(id)) {
+      setSelectedForCollage(selectedForCollage.filter((u) => u !== id));
     } else {
       if (selectedForCollage.length >= 4) {
         Alert.alert('Limit Reached', 'You can select up to 4 photos for a collage.');
         return;
       }
-      setSelectedForCollage([...selectedForCollage, url]);
+      setSelectedForCollage([...selectedForCollage, id]);
     }
+  };
+
+  const renderCollageGrid = (item: any, style: any, tileStyle: any) => {
+    const imgs = collageImages(item);
+    return (
+      <View style={style}>
+        {imgs.map((u: string, i: number) => (
+          <Image key={i} source={{ uri: u }} style={tileStyle} />
+        ))}
+      </View>
+    );
   };
 
   return (
@@ -257,9 +296,19 @@ export default function GalleryScreen({
             style={[styles.tabBtn, activeTab === 'grid' && { backgroundColor: colors.primary }]}
             onPress={() => setActiveTab('grid')}
           >
-            <Grid color={activeTab === 'grid' ? '#FFF' : colors.inputText} size={15} />
+            <Grid color={activeTab === 'grid' ? '#FFF' : colors.inputText} size={14} />
             <Text style={[styles.tabBtnText, { color: activeTab === 'grid' ? '#FFF' : colors.inputText }]}>
               Gallery
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.tabBtn, activeTab === 'collages' && { backgroundColor: colors.primary }]}
+            onPress={() => setActiveTab('collages')}
+          >
+            <Layers color={activeTab === 'collages' ? '#FFF' : colors.inputText} size={14} />
+            <Text style={[styles.tabBtnText, { color: activeTab === 'collages' ? '#FFF' : colors.inputText }]}>
+              Collages
             </Text>
           </TouchableOpacity>
 
@@ -267,26 +316,28 @@ export default function GalleryScreen({
             style={[styles.tabBtn, activeTab === 'collage' && { backgroundColor: colors.primary }]}
             onPress={() => setActiveTab('collage')}
           >
-            <Sparkles color={activeTab === 'collage' ? '#FFF' : colors.inputText} size={15} />
+            <Sparkles color={activeTab === 'collage' ? '#FFF' : colors.inputText} size={14} />
             <Text style={[styles.tabBtnText, { color: activeTab === 'collage' ? '#FFF' : colors.inputText }]}>
               Collage Maker
             </Text>
           </TouchableOpacity>
         </View>
 
-        <TouchableOpacity
-          style={[styles.addMemoryBtn, { backgroundColor: colors.primary }]}
-          onPress={() => setShowAddModal(true)}
-        >
-          <PlusCircle color="#FFF" size={16} />
-          <Text style={styles.addMemoryText}>Add Memory</Text>
-        </TouchableOpacity>
+        {activeTab === 'grid' && (
+          <TouchableOpacity
+            style={[styles.addMemoryBtn, { backgroundColor: colors.primary }]}
+            onPress={() => setShowAddModal(true)}
+          >
+            <PlusCircle color="#FFF" size={16} />
+            <Text style={styles.addMemoryText}>Add Memory</Text>
+          </TouchableOpacity>
+        )}
       </View>
 
-      {/* VIEW 1: GALLERY PHOTO GRID */}
+      {/* VIEW 1: GALLERY PHOTO GRID (photos only) */}
       {activeTab === 'grid' && (
         <View style={styles.photoGrid}>
-          {galleryPhotos.length === 0 ? (
+          {singlePhotos.length === 0 ? (
             <View style={[styles.emptyBox, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
               <Heart color={colors.subText} size={36} />
               <Text style={[styles.emptyText, { color: colors.subText }]}>
@@ -294,7 +345,7 @@ export default function GalleryScreen({
               </Text>
             </View>
           ) : (
-            galleryPhotos.map((item) => {
+            singlePhotos.map((item) => {
               const isPending = pendingIds.has(item.id);
               return (
                 <TouchableOpacity
@@ -302,15 +353,7 @@ export default function GalleryScreen({
                   style={[styles.gridImageWrapper, { borderColor: colors.border }]}
                   onPress={() => setSelectedDetailPhoto(item)}
                 >
-                  {item.imageUrls?.length ? (
-                    <View style={styles.gridCollage}>
-                      {item.imageUrls.slice(0, 4).map((u: string, i: number) => (
-                        <Image key={i} source={{ uri: u }} style={styles.gridCollageTile} />
-                      ))}
-                    </View>
-                  ) : (
-                    <Image source={{ uri: item.imageUrl }} style={styles.gridImage} />
-                  )}
+                  <Image source={{ uri: item.imageUrl }} style={styles.gridImage} />
                   {item.authorId === userId && !isPending && (
                     <TouchableOpacity
                       style={styles.deleteBadge}
@@ -321,7 +364,7 @@ export default function GalleryScreen({
                   )}
                   <View style={styles.imageOverlay}>
                     <Text numberOfLines={1} style={styles.imageOverlayTitle}>
-                      {isPending ? `⏳ ${item.title}` : item.imageUrls?.length ? `🎨 ${item.title}` : item.title}
+                      {isPending ? `⏳ ${item.title}` : item.title}
                     </Text>
                   </View>
                 </TouchableOpacity>
@@ -331,7 +374,44 @@ export default function GalleryScreen({
         </View>
       )}
 
-      {/* VIEW 2: DYNAMIC COLLAGE MAKER */}
+      {/* VIEW 2: COLLAGES GALLERY */}
+      {activeTab === 'collages' && (
+        <View style={styles.photoGrid}>
+          {collages.length === 0 ? (
+            <View style={[styles.emptyBox, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
+              <Sparkles color={colors.subText} size={36} />
+              <Text style={[styles.emptyText, { color: colors.subText }]}>
+                No collages yet. Open "Collage Maker" to make your first one.
+              </Text>
+            </View>
+          ) : (
+            collages.map((item) => (
+              <TouchableOpacity
+                key={item.id}
+                style={[styles.gridImageWrapper, { borderColor: colors.border }]}
+                onPress={() => setSelectedDetailPhoto(item)}
+              >
+                {renderCollageGrid(item, styles.gridCollage, styles.gridCollageTile)}
+                {item.authorId === userId && (
+                  <TouchableOpacity
+                    style={styles.deleteBadge}
+                    onPress={() => handleDeletePhoto(item)}
+                  >
+                    <Trash2 color="#FFF" size={13} />
+                  </TouchableOpacity>
+                )}
+                <View style={styles.imageOverlay}>
+                  <Text numberOfLines={1} style={styles.imageOverlayTitle}>
+                    🎨 {item.title}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            ))
+          )}
+        </View>
+      )}
+
+      {/* VIEW 3: DYNAMIC COLLAGE MAKER */}
       {activeTab === 'collage' && (
         <View style={styles.collageContainer}>
           <Text style={[styles.sectionTitle, { color: colors.headerText }]}>
@@ -343,16 +423,35 @@ export default function GalleryScreen({
             <View style={[styles.collagePreviewBox, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
               <Text style={[styles.collageTag, { color: colors.primary }]}>✨ YOUR SWEET COLLAGE PREVIEW</Text>
               <View style={styles.collageGridFrame}>
-                {selectedForCollage.map((imgUrl, idx) => (
-                  <Image key={idx} source={{ uri: imgUrl }} style={styles.collageGridTile} />
-                ))}
+                {selectedForCollage.map((id, idx) => {
+                  const src = photos.find((p) => p.id === id)?.imageUrl;
+                  return src ? <Image key={idx} source={{ uri: src }} style={styles.collageGridTile} /> : null;
+                })}
               </View>
+
+              <TextInput
+                style={[styles.input, { backgroundColor: colors.background, borderColor: colors.border, color: colors.inputText, marginTop: 12 }]}
+                placeholder="Collage Title (e.g., Our Trip to Diani 🌅)"
+                placeholderTextColor="#A0AEC0"
+                value={collageTitle}
+                onChangeText={setCollageTitle}
+              />
+              <TextInput
+                style={[styles.textArea, { backgroundColor: colors.background, borderColor: colors.border, color: colors.inputText, marginTop: 8 }]}
+                placeholder="Write a sweet note about this collage..."
+                placeholderTextColor="#A0AEC0"
+                multiline
+                numberOfLines={3}
+                value={collageNote}
+                onChangeText={setCollageNote}
+              />
+
               <TouchableOpacity
                 style={[styles.saveCollageBtn, { backgroundColor: colors.primary }]}
                 onPress={saveCollageToGallery}
               >
                 <Heart color="#FFF" size={16} fill="#FFF" />
-                <Text style={styles.saveMemoryText}>Save Collage to Gallery</Text>
+                <Text style={styles.saveMemoryText}>Save Collage</Text>
               </TouchableOpacity>
             </View>
           ) : (
@@ -367,8 +466,8 @@ export default function GalleryScreen({
           {/* Photo Selection Grid */}
           <Text style={[styles.subSectionTitle, { color: colors.subText }]}>Choose From Gallery:</Text>
           <View style={styles.photoSelectionGrid}>
-            {photos.map((item) => {
-              const isSelected = selectedForCollage.includes(item.imageUrl);
+            {singlePhotos.map((item) => {
+              const isSelected = selectedForCollage.includes(item.id);
               return (
                 <TouchableOpacity
                   key={item.id}
@@ -376,7 +475,7 @@ export default function GalleryScreen({
                     styles.selectionTile,
                     isSelected && { borderColor: colors.primary, borderWidth: 3 },
                   ]}
-                  onPress={() => toggleCollageSelection(item.imageUrl)}
+                  onPress={() => toggleCollageSelection(item.id)}
                 >
                   <Image source={{ uri: item.imageUrl }} style={styles.selectionImage} />
                   {isSelected && (
@@ -447,7 +546,7 @@ export default function GalleryScreen({
         </View>
       </Modal>
 
-      {/* MODAL 2: FULLSCREEN PHOTO DETAIL VIEW */}
+      {/* MODAL 2: FULLSCREEN PHOTO / COLLAGE DETAIL VIEW */}
       <Modal visible={!!selectedDetailPhoto} transparent animationType="fade">
         <View style={styles.detailModalOverlay}>
           <View style={[styles.detailCard, { backgroundColor: colors.cardBg }]}>
@@ -467,12 +566,8 @@ export default function GalleryScreen({
 
             {selectedDetailPhoto && (
               <>
-                {selectedDetailPhoto.imageUrls?.length ? (
-                  <View style={styles.detailCollage}>
-                    {selectedDetailPhoto.imageUrls.slice(0, 4).map((u: string, i: number) => (
-                      <Image key={i} source={{ uri: u }} style={styles.detailCollageTile} />
-                    ))}
-                  </View>
+                {isCollage(selectedDetailPhoto) ? (
+                  renderCollageGrid(selectedDetailPhoto, styles.detailCollage, styles.detailCollageTile)
                 ) : (
                   <Image source={{ uri: selectedDetailPhoto.imageUrl }} style={styles.fullDetailImage} />
                 )}
@@ -486,9 +581,11 @@ export default function GalleryScreen({
                       {new Date(selectedDetailPhoto.createdAt).toLocaleDateString()}
                     </Text>
                   </View>
-                  <Text style={[styles.detailNote, { color: colors.inputText }]}>
-                    "{selectedDetailPhoto.note}"
-                  </Text>
+                  {!!selectedDetailPhoto.note && (
+                    <Text style={[styles.detailNote, { color: colors.inputText }]}>
+                      "{selectedDetailPhoto.note}"
+                    </Text>
+                  )}
                 </View>
               </>
             )}
@@ -507,9 +604,9 @@ const styles = StyleSheet.create({
   subtitle: { fontSize: 12, marginTop: 2, marginBottom: 15 },
 
   actionHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: 8 },
-  tabBar: { flexDirection: 'row', gap: 8, width: '100%' },
-  tabBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 10, paddingHorizontal: 12, borderRadius: 14, gap: 4, borderWidth: 1, borderColor: 'rgba(128,128,128,0.3)' },
-  tabBtnText: { fontSize: 11, fontWeight: '800' },
+  tabBar: { flexDirection: 'row', gap: 6, width: '100%' },
+  tabBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 10, paddingHorizontal: 4, borderRadius: 14, gap: 4, borderWidth: 1, borderColor: 'rgba(128,128,128,0.3)' },
+  tabBtnText: { fontSize: 10, fontWeight: '800' },
 
   addMemoryBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 10, paddingHorizontal: 12, borderRadius: 14, gap: 4, marginTop: 10, width: '100%' },
   addMemoryText: { color: '#FFF', fontWeight: '800', fontSize: 12 },
@@ -531,7 +628,7 @@ const styles = StyleSheet.create({
   collagePreviewBox: { padding: 16, borderRadius: 22, borderWidth: 1, alignItems: 'center' },
   collageTag: { fontSize: 11, fontWeight: '800', letterSpacing: 1, marginBottom: 12 },
   collageGridFrame: { flexDirection: 'row', flexWrap: 'wrap', width: '100%', height: 220, borderRadius: 16, overflow: 'hidden', gap: 4, padding: 4, backgroundColor: '#000' },
-  collageGridTile: { flex: 1, minWidth: '45%', height: '48%', borderRadius: 10 },
+  collageGridTile: { flex: 1, minWidth: '45%', height: '45%', borderRadius: 10 },
 
   collagePlaceholder: { padding: 25, borderRadius: 22, borderWidth: 1, alignItems: 'center', gap: 8 },
   placeholderText: { fontSize: 12, textAlign: 'center' },
