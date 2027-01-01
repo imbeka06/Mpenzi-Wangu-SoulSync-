@@ -5,6 +5,7 @@ import {
   TouchableOpacity,
   StyleSheet,
   ActivityIndicator,
+  AppState,
 } from 'react-native';
 import { Lock, Fingerprint } from 'lucide-react-native';
 import { useTheme } from '../context/ThemeContext';
@@ -41,9 +42,29 @@ export default function LockScreen({
     }
   };
 
-  // Ask right away when the app opens with fingerprint lock on.
+  // Ask right away when the app opens with fingerprint lock on, but only when
+  // the app is in front. A prompt started in the background can hang and keep
+  // the Unlock button disabled, so ask again when the app comes back.
   useEffect(() => {
-    if (config.mode === 'biometric') promptBiometric();
+    if (config.mode !== 'biometric') return;
+    let away = false;
+    const run = () => {
+      if (AppState.currentState === 'active') promptBiometric();
+    };
+    run();
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next !== 'active') {
+        away = true;
+        return;
+      }
+      if (away) {
+        away = false;
+        prompting.current = false;
+        setBusy(false);
+        run();
+      }
+    });
+    return () => sub.remove();
   }, []);
 
   const handlePassword = async () => {

@@ -51,7 +51,9 @@ function MainApp() {
   // Lock again when the app goes to the background.
   useEffect(() => {
     const sub = AppState.addEventListener('change', async (next) => {
-      if (next === 'active') return;
+      // Lock only when the app really goes to the background. Short 'inactive'
+      // states (notification shade, system dialogs) must not lock the app.
+      if (next !== 'background') return;
       // Do not lock while the photo picker or a permission dialog is open.
       if (isAppLockPaused()) return;
       const config = await getLockConfig();
